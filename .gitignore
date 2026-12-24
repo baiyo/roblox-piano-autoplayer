@@ -8,3 +8,4 @@ dist/
 songs/*
 !songs/.gitkeep
 piano_buttons.json
+.song_cache/

@@ -14,7 +14,7 @@ from roblox_piano.gui.button_setup import ButtonSetup
 from roblox_piano.gui.playback_session import PlaybackSession
 from roblox_piano.gui.theme import Theme, load_theme
 from roblox_piano.gui.timeline import Timeline, format_time
-from roblox_piano.library.sheet_loader import SheetError, load_sheet
+from roblox_piano.library.sheet_loader import SheetError, SheetLoader
 from roblox_piano.library.song_folder import SongFolder
 from roblox_piano.playback.button_spots import (
     ButtonSpots,
@@ -46,11 +46,14 @@ class SongPicker:
         folder: SongFolder,
         theme: Theme,
         button_spots_path: Path,
+        loader: SheetLoader,
     ) -> None:
         self._root = root
         self._folder = folder
         self._theme = theme
         self._key_map = load_key_map()
+        self._loader = loader
+        self._reading_progress: dict[Path, str] = {}
         self._songs: tuple[Path, ...] = ()
         self._selected_song: Path | None = None
         self._score: Score | None = None
@@ -262,12 +265,15 @@ class SongPicker:
         self._selected_song = song
         self._score = None
         self._song_info.set(song.stem)
-        self._status.set("Reading the sheet...")
+        if song in self._reading_progress:
+            self._status.set(self._reading_progress[song])
+            return
+        self._show_progress(song, "Reading the sheet...")
         Thread(target=self._read_song, args=(song,), daemon=True).start()
 
     def _read_song(self, song: Path) -> None:
         try:
-            score = load_sheet(song)
+            score = self._loader.load(song, lambda text: self._show_progress_later(song, text))
         except SheetError as error:
             message = str(error)
             self._actions.put(lambda: self._show_load_error(song, message))
@@ -278,11 +284,21 @@ class SongPicker:
             return
         self._actions.put(lambda: self._use_score(song, score))
 
+    def _show_progress_later(self, song: Path, message: str) -> None:
+        self._actions.put(lambda: self._show_progress(song, message))
+
+    def _show_progress(self, song: Path, message: str) -> None:
+        self._reading_progress[song] = message
+        if song == self._selected_song:
+            self._status.set(message)
+
     def _show_load_error(self, song: Path, message: str) -> None:
+        self._reading_progress.pop(song, None)
         if song == self._selected_song:
             self._status.set(message)
 
     def _use_score(self, song: Path, score: Score) -> None:
+        self._reading_progress.pop(song, None)
         if song != self._selected_song:
             return
         self._score = score
@@ -411,9 +427,10 @@ class SongPicker:
     def _close(self) -> None:
         self._close_session()
         self._root.destroy()
+        self._loader.close()
 
 
-def open_song_picker(songs_folder: Path, button_spots_path: Path) -> None:
+def open_song_picker(songs_folder: Path, button_spots_path: Path, loader: SheetLoader) -> None:
     root = tk.Tk()
-    SongPicker(root, SongFolder(songs_folder), load_theme(), button_spots_path)
+    SongPicker(root, SongFolder(songs_folder), load_theme(), button_spots_path, loader)
     root.mainloop()

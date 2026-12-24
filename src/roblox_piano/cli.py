@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from roblox_piano.library.sheet_loader import SheetError, load_sheet
+from roblox_piano.library.sheet_loader import SheetError, SheetLoader
 from roblox_piano.playback.button_spots import ButtonSpotsError, load_button_spots
 from roblox_piano.playback.key_map import load_key_map
 from roblox_piano.playback.piano_buttons import ButtonMethod
@@ -32,6 +32,7 @@ from roblox_piano.score.storage import save_score
 
 DEFAULT_SONGS_FOLDER = Path("songs")
 BUTTON_SPOTS_PATH = Path("piano_buttons.json")
+CACHE_FOLDER = Path(".song_cache")
 
 
 def _number_between(minimum: float, maximum: float) -> Callable[[str], float]:
@@ -60,6 +61,18 @@ def _print_summary(score: Score) -> None:
         print(f"Warning: {warning}")
 
 
+def _load_sheet(path: Path) -> Score:
+    loader = SheetLoader(CACHE_FOLDER)
+    try:
+        return loader.load(path, _print_progress)
+    finally:
+        loader.close()
+
+
+def _print_progress(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
 def _print_schedule(schedule: Schedule) -> None:
     for event in schedule.events:
         action = "press" if event.action is KeyAction.PRESS else "release"
@@ -74,7 +87,7 @@ def _ask_for_sheet() -> Path:
 
 
 def _play(arguments: argparse.Namespace) -> None:
-    score = load_sheet(arguments.sheet or _ask_for_sheet())
+    score = _load_sheet(arguments.sheet or _ask_for_sheet())
     _print_summary(score)
     schedule = build_schedule(
         score,
@@ -106,7 +119,7 @@ def _play(arguments: argparse.Namespace) -> None:
 
 
 def _convert(arguments: argparse.Namespace) -> None:
-    score = load_sheet(arguments.sheet)
+    score = _load_sheet(arguments.sheet)
     _print_summary(score)
     save_score(score, arguments.output)
     print(f"Saved {arguments.output}")
@@ -116,7 +129,7 @@ def _convert(arguments: argparse.Namespace) -> None:
 
 
 def _show_keys(arguments: argparse.Namespace) -> None:
-    score = load_sheet(arguments.sheet)
+    score = _load_sheet(arguments.sheet)
     _print_summary(score)
     print("[abc] = press together, <a> = Ctrl+a")
     print(format_text_sheet(score, load_key_map(), arguments.transpose))
@@ -125,7 +138,7 @@ def _show_keys(arguments: argparse.Namespace) -> None:
 def _pick_song(arguments: argparse.Namespace) -> None:
     from roblox_piano.gui.song_picker import open_song_picker
 
-    open_song_picker(arguments.songs, BUTTON_SPOTS_PATH)
+    open_song_picker(arguments.songs, BUTTON_SPOTS_PATH, SheetLoader(CACHE_FOLDER))
 
 
 def _add_transpose(parser: argparse.ArgumentParser) -> None:

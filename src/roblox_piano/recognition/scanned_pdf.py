@@ -2,88 +2,84 @@
 
 from __future__ import annotations
 
-import os
+import re
 import shutil
-import subprocess
-import sysconfig
 import tempfile
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from roblox_piano.recognition.errors import ScannedPdfError
+from roblox_piano.recognition.picture_engine import PictureEngine
+from roblox_piano.recognition.picture_tempo import read_picture_tempo
+from roblox_piano.recognition.program_runner import ProgramError, ProgramRunner
 from roblox_piano.score.model import Score
 from roblox_piano.score.musicxml import MusicXmlError, read_musicxml
 
-ENGINE_NAME = "homr"
-ENGINE_TIMEOUT_SECONDS = 1800
-ERROR_DETAIL_CHARACTERS = 500
-INSTALL_HINT = (
-    "This PDF is a scan or a photo, and reading those needs the free add-on homr. "
-    'Install it with Python 3.11 or newer: pip install "homr[cpu]" '
-    "(it downloads about 100 MB of extra files the first time it runs), then try again."
+PICTURE_READER_VERSION = 1
+ENGINE_MODULE = "homr.main"
+DEFAULT_BPM = 120
+PAGE_COUNT_LINE = re.compile(r"Merging (\d+) files:")
+PAGE_START_LINE = re.compile(r"Processing .*\.png$")
+NO_TEMPO_WARNING = (
+    f"No tempo could be read from this picture, so it plays at {DEFAULT_BPM} BPM. "
+    "Use the speed slider if that sounds wrong."
 )
 
 
-class ScannedPdfError(RuntimeError):
-    pass
+class PageCounter:
+    """Turn the engine's log into page numbers."""
 
+    def __init__(self, show_progress: Callable[[str], None]) -> None:
+        self._show_progress = show_progress
+        self._page_count = 0
+        self._page = 0
 
-class EngineNotInstalledError(ScannedPdfError):
-    pass
-
-
-def read_scanned_pdf(path: Path) -> Score:
-    """Read a scanned or photographed sheet with the optional homr engine."""
-    if not path.is_file():
-        raise ScannedPdfError(f"There is no file at {path}.")
-    engine = _find_engine()
-
-    with tempfile.TemporaryDirectory(
-        prefix="roblox-piano-",
-        ignore_cleanup_errors=True,
-    ) as folder:
-        sheet = Path(folder) / "sheet.pdf"
-        shutil.copyfile(path, sheet)
-        _run_engine(engine, sheet)
-        result = sheet.with_suffix(".musicxml")
-        if not result.is_file():
-            raise ScannedPdfError(f"homr found no music in {path.name}.")
-        try:
-            score = read_musicxml(result)
-        except MusicXmlError as error:
-            raise ScannedPdfError(f"homr could not make sense of {path.name}: {error}") from error
-    return replace(score, title=path.stem)
-
-
-def _find_engine() -> str:
-    engine = shutil.which(ENGINE_NAME, path=sysconfig.get_path("scripts"))
-    engine = engine or shutil.which(ENGINE_NAME)
-    if engine is None:
-        raise EngineNotInstalledError(INSTALL_HINT)
-    return engine
-
-
-def _run_engine(engine: str, sheet: Path) -> None:
-    log_path = sheet.with_suffix(".log")
-    environment = {
-        **os.environ,
-        "PYTHONUTF8": "1",
-    }
-    try:
-        with log_path.open("wb") as log:
-            completed = subprocess.run(
-                [engine, "--no-title", str(sheet)],
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                env=environment,
-                timeout=ENGINE_TIMEOUT_SECONDS,
-                check=False,
+    def read_line(self, line: str) -> None:
+        count = PAGE_COUNT_LINE.match(line)
+        if count is not None:
+            self._page_count = int(count.group(1))
+        elif PAGE_START_LINE.match(line) and self._page < self._page_count:
+            self._page += 1
+            self._show_progress(
+                f"This sheet is a picture. Reading page {self._page} of {self._page_count}..."
             )
-    except subprocess.TimeoutExpired as error:
-        minutes = ENGINE_TIMEOUT_SECONDS // 60
-        raise ScannedPdfError(f"homr did not finish within {minutes} minutes.") from error
-    except OSError as error:
-        raise ScannedPdfError(f"homr could not be started: {error}") from error
-    if completed.returncode != 0:
-        detail = log_path.read_text(encoding="utf-8", errors="replace").strip()
-        raise ScannedPdfError(f"homr could not read this PDF: {detail[-ERROR_DETAIL_CHARACTERS:]}")
+
+
+class PictureReader:
+    """Read a scanned or photographed sheet with homr."""
+
+    def __init__(self) -> None:
+        self._runner = ProgramRunner()
+        self._engine = PictureEngine(self._runner)
+
+    def read(self, path: Path, show_progress: Callable[[str], None]) -> Score:
+        self._engine.install_if_missing(show_progress)
+        show_progress("This sheet is a picture. Reading it takes about a minute per page...")
+        with tempfile.TemporaryDirectory(
+            prefix="roblox-piano-",
+            ignore_cleanup_errors=True,
+        ) as folder:
+            sheet = Path(folder) / "sheet.pdf"
+            shutil.copyfile(path, sheet)
+            bpm = read_picture_tempo(self._engine, sheet)
+            score = self._read_notes(sheet, path.name, bpm or DEFAULT_BPM, show_progress)
+        warnings = score.warnings if bpm is not None else (NO_TEMPO_WARNING, *score.warnings)
+        return replace(score, title=path.stem, warnings=warnings)
+
+    def close(self) -> None:
+        self._runner.close()
+
+    def _read_notes(
+        self,
+        sheet: Path,
+        name: str,
+        bpm: int,
+        show_progress: Callable[[str], None],
+    ) -> Score:
+        arguments = ["--no-title", "--output-metronome", str(bpm), str(sheet)]
+        try:
+            self._engine.run_module(ENGINE_MODULE, arguments, PageCounter(show_progress).read_line)
+            return read_musicxml(sheet.with_suffix(".musicxml"))
+        except (ProgramError, MusicXmlError, OSError) as error:
+            raise ScannedPdfError(f"No music could be read from {name}. ({error})") from error

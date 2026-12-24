@@ -8,8 +8,8 @@ import pytest
 
 from roblox_piano.cli import main
 from roblox_piano.library import sheet_loader
-from roblox_piano.recognition.errors import UnsupportedSheetError
-from roblox_piano.recognition.scanned_pdf import ScannedPdfError
+from roblox_piano.recognition.errors import ScannedPdfError, UnsupportedSheetError
+from roblox_piano.recognition.scanned_pdf import PictureReader
 from roblox_piano.score.model import Note, Score, TempoChange
 from roblox_piano.score.storage import load_score, save_score
 
@@ -23,11 +23,12 @@ def pdf_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             raise UnsupportedSheetError("This PDF is a scan.")
         return SCORE
 
-    def read_scanned_pdf(path: Path) -> Score:
+    def read_picture(*_arguments: object) -> Score:
         raise ScannedPdfError("This PDF is a scan.")
 
     monkeypatch.setattr(sheet_loader, "read_vector_pdf", read_vector_pdf)
-    monkeypatch.setattr(sheet_loader, "read_scanned_pdf", read_scanned_pdf)
+    monkeypatch.setattr(PictureReader, "read", read_picture)
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "sheet.pdf"
     path.write_bytes(b"%PDF")
     return path

@@ -50,15 +50,13 @@ Some games don't allow autoplayers, so follow the rules of the game you're in.
 .venv\Scripts\python -m roblox_piano play "songs\My Song.pdf" --modifier-gap 25
 ```
 
-**It says the PDF is a scan or a photo.** PDFs exported from music software such as MuseScore or Flat work straight away. Scans need a free add-on called homr and Python 3.11 or newer:
+**A scan or photo takes a while.** PDFs exported from music software such as MuseScore or Flat open straight away. PDFs that hold pictures of the pages need the picture reader, [homr](https://github.com/liebharc/homr):
 
-```
-.venv\Scripts\python -m pip install "homr[cpu]"
-```
+- The first picture sets it up for you. That needs the internet and a few minutes, and it stays inside the `.venv` folder.
+- Reading takes about a minute per page. You can play other songs while you wait.
+- Finished songs are kept in `.song_cache`, so they open straight away next time. Delete that folder to read them again.
 
-The first scan also downloads about 100 MB of extra files.
-
-**A scanned song plays at the wrong speed.** Tempo can't be read from scans, so they play at 120 BPM. Fix it with the speed slider.
+**A scanned song plays at the wrong speed.** It uses the tempo printed above the first bar, such as ♩ = 125. If it can't read one, it plays at 120 BPM and tells you. Fix it with the speed slider.
 
 **Some notes are wrong.** Reading sheet music is not perfect, and busy scores are harder. A warning names the bars that didn't add up.
 
