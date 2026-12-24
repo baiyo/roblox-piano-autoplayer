@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import product
 
+from roblox_piano.recognition.beam_groups import beam_groups
+from roblox_piano.recognition.crossing_voices import solve_crossing_voices
+from roblox_piano.recognition.hidden_rests import place_around_hidden_rests
 from roblox_piano.recognition.notation import Event, StemDirection, Tuplet
 
 COLUMN_WIDTH = 0.9
@@ -84,6 +87,20 @@ class MeasureTimer:
                 starts.update(guess[0])
                 durations.update(guess[1])
         if unsolved:
+            crossing = self._solve_crossing_voices(by_staff, full_rests, length)
+            if crossing is not None:
+                unsolved.clear()
+                starts.update(crossing[0])
+                durations.update(crossing[1])
+        for staff in list(unsolved):
+            timed = [(event, starts[id(event)]) for event in self._events if id(event) in starts]
+            written = self._duration_choices(by_staff[staff])[0]
+            placed = place_around_hidden_rests(by_staff[staff], length, written, timed, self._space)
+            if placed is not None:
+                unsolved.remove(staff)
+                starts.update(placed)
+                durations.update(written)
+        if unsolved:
             pending = [event for staff in unsolved for event in by_staff[staff]]
             warnings = self._solve_together(pending, length, starts, durations)
             if warnings:
@@ -114,6 +131,22 @@ class MeasureTimer:
                 f"lasts {float(length):g} beats but the time signature allows {float(self._meter):g}"
             )
         return MeasureTiming(starts, durations, length, tuple(warnings))
+
+    def _solve_crossing_voices(
+        self,
+        by_staff: Mapping[int, Sequence[Event]],
+        full_rests: set[int],
+        length: Fraction,
+    ) -> tuple[Starts, dict[int, Fraction]] | None:
+        events = [
+            event for members in by_staff.values() for event in members if id(event) not in full_rests
+        ]
+        return solve_crossing_voices(
+            events,
+            length,
+            self._duration_choices(events)[0],
+            self._space,
+        )
 
     def _keeps_written(self, durations: Durations) -> bool:
         return all(
@@ -241,7 +274,7 @@ class MeasureTimer:
         labelled = self._duration_choices(events)[0]
         groups = [
             group
-            for group in _beam_groups(events)
+            for group in beam_groups(events)
             if len(group) > 1 and all(labelled[id(event)] == event.duration for event in group)
         ]
         if len(groups) > LARGEST_VOICE_SEARCH:
@@ -482,7 +515,7 @@ class MeasureTimer:
     ) -> tuple[Starts, int]:
         starts: Starts = {}
         faults = 0
-        for block in sorted(_beam_groups(events), key=lambda group: (group[0].x, -len(group))):
+        for block in sorted(beam_groups(events), key=lambda group: (group[0].x, -len(group))):
             start = self._block_start(block, events, starts, durations)
             if start is None:
                 start = max(
@@ -731,7 +764,7 @@ def _continues_tie(event: Event, other: Event) -> bool:
 def _steadiness(events: Sequence[Event], starts: Starts, durations: Durations) -> int:
     return sum(
         starts[id(second)] - starts[id(first)] == durations[id(first)]
-        for group in _beam_groups(events)
+        for group in beam_groups(events)
         for first, second in zip(group, group[1:])
     )
 
@@ -743,14 +776,3 @@ def _tuplet_ratio(count: int) -> Fraction:
     while normal * 2 < count:
         normal *= 2
     return Fraction(normal, count)
-
-
-def _beam_groups(events: Sequence[Event]) -> list[list[Event]]:
-    groups: list[tuple[set[int], list[Event]]] = []
-    for event in sorted(events, key=lambda item: item.x):
-        joined = [group for group in groups if group[0] & event.beams]
-        groups = [group for group in groups if not group[0] & event.beams]
-        beams = set(event.beams).union(*(group[0] for group in joined))
-        members = [member for group in joined for member in group[1]] + [event]
-        groups.append((beams, members))
-    return [members for _, members in groups]

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from roblox_piano.recognition.beam_shapes import Stem, beam_height, is_beam_stroke
 from roblox_piano.recognition.notation import Barline, NoteHead, StemDirection
 from roblox_piano.recognition.page_shapes import Shape
+from roblox_piano.recognition.stem_owners import drop_neighbour_heads
 from roblox_piano.recognition.system_shapes import SystemShapes
 
 
@@ -27,7 +28,7 @@ class StemFinder:
             below = line.y1 - max(head.box.center_y for head in attached)
             direction = StemDirection.UP if above > below else StemDirection.DOWN
             stems.append(Stem(line, attached, direction))
-        return stems
+        return drop_neighbour_heads(stems)
 
     def find_beams(self, stems: Sequence[Stem]) -> list[Shape]:
         beams: list[Shape] = []

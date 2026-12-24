@@ -17,6 +17,7 @@ from roblox_piano.recognition.note_event_finder import NoteEventFinder
 from roblox_piano.recognition.octave_shift_finder import OctaveShiftFinder
 from roblox_piano.recognition.page_shapes import PageShapes, Shape
 from roblox_piano.recognition.rest_finder import RestFinder
+from roblox_piano.recognition.shared_dots import drop_borrowed_dots
 from roblox_piano.recognition.signature_finder import SignatureFinder
 from roblox_piano.recognition.staves import System
 from roblox_piano.recognition.stem_finder import StemFinder
@@ -59,6 +60,7 @@ class SymbolFinder:
         notation.accidentals = head_finder.find_accidentals(heads)
         dots = DotCounter(self._page, stems)
         events = NoteEventFinder(self._page, dots).find(heads, stems, beams, notation.warnings)
+        events = drop_borrowed_dots(events)
         events.extend(RestFinder(self._page, dots).find())
         notation.events = sorted(events, key=lambda event: (event.x, event.staff))
         notation.tremolos = TremoloFinder(self._page).find(notation.events, stems)

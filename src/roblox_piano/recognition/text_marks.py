@@ -19,7 +19,8 @@ DIGITS = tuple("0123456789")
 WORD_GAP = 1.6
 SLOW_DOWN = re.compile(r"^(poco|a|molto|un|sempre)*(rit|rall|slower|allarg|calando)", re.I)
 SPEED_UP = re.compile(r"^(poco|a|molto|un|sempre)*(accel|string(endo)?$)", re.I)
-RESTORE = re.compile(r"^(atempo|tempo(i|1|primo)|.*atempo$)", re.I)
+FIRST_TEMPO = re.compile(r"^t?empo(i|l|1|primo)$", re.I)
+RESTORE = re.compile(r"^(atempo|.*atempo$)", re.I)
 LOUDER = re.compile(r"^(poco|a|molto|sempre)*cresc", re.I)
 SOFTER = re.compile(r"^(poco|a|molto|sempre)*(dim(in|$)|decresc|smorz|morendo)", re.I)
 SWING = re.compile(r"^(medium|med|slow|fast|light|easy|jazz)?swing(feel)?$", re.I)
@@ -27,6 +28,7 @@ STRAIGHT = re.compile(r"^straight(eighths|8ths|feel)?$", re.I)
 WORD_MARKS = (
     (SLOW_DOWN, MarkKind.SLOW_DOWN),
     (SPEED_UP, MarkKind.SPEED_UP),
+    (FIRST_TEMPO, MarkKind.FIRST_TEMPO),
     (RESTORE, MarkKind.RESTORE),
     (LOUDER, MarkKind.LOUDER_TEXT),
     (SOFTER, MarkKind.SOFTER_TEXT),

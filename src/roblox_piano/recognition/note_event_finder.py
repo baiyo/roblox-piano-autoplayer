@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from fractions import Fraction
 
 from roblox_piano.recognition.beam_shapes import Stem, beam_height
 from roblox_piano.recognition.dot_counter import DotCounter
 from roblox_piano.recognition.notation import Event, NoteHead, StemDirection
 from roblox_piano.recognition.page_shapes import Shape
+from roblox_piano.recognition.shared_stems import HALF, OPPOSITE, split_held_heads
 from roblox_piano.recognition.system_shapes import SystemShapes
 
 FLAG_LEVELS = {"flag8th": 1, "flag16th": 2, "flag32nd": 3, "flag64th": 4}
@@ -35,7 +37,20 @@ class NoteEventFinder:
             for staff in sorted({head.staff for head in stem.heads}):
                 attached = tuple(head for head in stem.heads if head.staff == staff)
                 stemmed.update(id(head) for head in attached)
+                mates = [
+                    mate
+                    for mate in stems
+                    if members and any(beam_height(beams[i], mate, self._space) for i in members)
+                ]
+                held, attached = split_held_heads(stem, attached, mates)
+                if held:
+                    x = stem.x - held[0].box.width if stem.direction is StemDirection.UP else stem.x
+                    length = HALF * self._dots.factor_for_heads(held, flag_edge)
+                    events.append(Event(x, staff, length, held, OPPOSITE[stem.direction]))
                 base = min(head.base_duration for head in attached)
+                is_shared = bool(held) and base == HALF
+                if is_shared:
+                    base = Fraction(1)
                 duration = base / 2**levels if base <= 1 else base
                 width = attached[0].box.width
                 x = stem.x - width if stem.direction is StemDirection.UP else stem.x
@@ -43,7 +58,8 @@ class NoteEventFinder:
                     Event(
                         x,
                         staff,
-                        duration * self._dots.factor_for_heads(attached, flag_edge),
+                        duration
+                        * (1 if is_shared else self._dots.factor_for_heads(attached, flag_edge)),
                         attached,
                         stem.direction,
                         members,

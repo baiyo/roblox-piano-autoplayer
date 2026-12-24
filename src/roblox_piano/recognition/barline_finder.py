@@ -8,6 +8,8 @@ from roblox_piano.recognition.geometry import Box
 from roblox_piano.recognition.notation import Barline, NoteHead, Volta
 from roblox_piano.recognition.system_shapes import SystemShapes
 
+OPENING_WIDTH = 22
+
 
 class BarlineFinder:
     def __init__(self, page: SystemShapes) -> None:
@@ -69,6 +71,7 @@ class BarlineFinder:
     ) -> list[Volta]:
         voltas: list[Volta] = []
         top = self._page.system.top
+        opening = self._page.system.staves[0].x0 + OPENING_WIDTH * self._space
         for line in self._page.lines.horizontal:
             if not self._page.is_own(line) or line.width < 4 * self._space or not top - 12 * self._space < line.center_y < top:
                 continue
@@ -83,9 +86,14 @@ class BarlineFinder:
                 if 0 < box.x0 - line.x0 < 5 * self._space
                 and 0 < box.center_y - line.center_y < 3 * self._space
             )
-            starts_at_bar = any(abs(bar.x - line.x0) < 3 * self._space for bar in barlines)
+            is_opening = line.x0 < opening
+            starts_at_bar = is_opening or any(
+                abs(bar.x - line.x0) < 3 * self._space for bar in barlines
+            )
             if has_hook and numbers and starts_at_bar:
                 voltas.append(Volta(line.x0, line.x1, numbers))
+            elif is_opening and not has_hook and not numbers:
+                voltas.append(Volta(line.x0, line.x1, frozenset()))
         return voltas
 
     def _repeat_dots(self) -> list[float]:

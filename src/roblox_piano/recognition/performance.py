@@ -34,6 +34,7 @@ TEMPO_KINDS = frozenset(
         MarkKind.SLOW_DOWN,
         MarkKind.SPEED_UP,
         MarkKind.RESTORE,
+        MarkKind.FIRST_TEMPO,
     }
 )
 
@@ -317,11 +318,15 @@ def _tempo_changes(marks: Sequence[tuple[Fraction, Mark]], end: Fraction) -> lis
         ),
         DEFAULT_BPM,
     )
-    changes[Fraction(0)] = steady_bpm
+    first_bpm = steady_bpm
+    changes[Fraction(0)] = first_bpm
     current = steady_bpm
     for index, (time, mark) in enumerate(ordered):
         if mark.kind is MarkKind.TEMPO and mark.quarter_bpm is not None:
             steady_bpm = current = mark.quarter_bpm
+            changes[time] = current
+        elif mark.kind is MarkKind.FIRST_TEMPO:
+            steady_bpm = current = first_bpm
             changes[time] = current
         elif mark.kind is MarkKind.RESTORE:
             current = steady_bpm
