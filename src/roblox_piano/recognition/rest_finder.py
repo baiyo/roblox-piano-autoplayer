@@ -18,6 +18,7 @@ REST_DURATIONS = {
     "rest64th": Fraction(1, 16),
 }
 DISPLACED_REST_CONFIDENCE = 0.8
+TREMOLO_BAR_GAP = 1.2
 
 
 class RestFinder:
@@ -41,6 +42,8 @@ class RestFinder:
             factor = self._dots.factor_beside(self._rest_dot_anchor(glyph.box), glyph.box.x1)
             events.append(Event(glyph.box.x0, index, duration * factor))
         for shape in self._page.shapes:
+            if self._is_tremolo_bar(shape.box):
+                continue
             rest = self._block_rest(shape)
             if rest is not None:
                 events.append(rest)
@@ -49,6 +52,14 @@ class RestFinder:
     def _rest_dot_anchor(self, box: Box) -> Box:
         y = box.y0 + min(box.height / 2, 0.6 * self._space)
         return Box(box.x0, y, box.x1, y)
+
+    def _is_tremolo_bar(self, box: Box) -> bool:
+        return any(
+            abs(other.box.x0 - box.x0) + abs(other.box.x1 - box.x1) < 0.2 * self._space
+            and abs(other.box.height - box.height) < 0.1 * self._space
+            and 0 < abs(other.box.center_y - box.center_y) < TREMOLO_BAR_GAP * self._space
+            for other in self._page.shapes
+        )
 
     def _block_rest(self, shape: Shape) -> Event | None:
         box = shape.box
