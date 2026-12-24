@@ -20,6 +20,7 @@ class MarkKind(Enum):
     SLOW_DOWN = "slow down"
     SPEED_UP = "speed up"
     RESTORE = "restore"
+    FIRST_TEMPO = "first tempo"
     DYNAMIC = "dynamic"
     STRONG_ACCENT = "strong accent"
     LOUDER = "louder"
