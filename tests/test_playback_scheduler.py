@@ -116,3 +116,15 @@ def test_slurred_notes_overlap_and_pedal_holds_notes() -> None:
     )
     releases = times(build_schedule(score, KEY_MAP), KeyAction.RELEASE)
     assert releases == [1.05, 2, 8]
+
+
+def test_empty_opening_bars_are_skipped_but_a_pickup_is_kept() -> None:
+    score = Score(
+        "late start",
+        (Note(9.0, 60, 1.0), Note(12.0, 62, 1.0)),
+        (TempoChange(0.0, 60.0),),
+        (0.0, 4.0, 8.0, 12.0),
+    )
+    schedule = build_schedule(score, load_key_map())
+    presses = [event.time_seconds for event in schedule.events if event.action is KeyAction.PRESS]
+    assert presses == [1.0, 4.0]

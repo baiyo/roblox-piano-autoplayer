@@ -17,6 +17,8 @@ from roblox_piano.recognition.picture_engine import ENGINE_PACKAGE, PictureEngin
 from roblox_piano.recognition.picture_tempo import tempo_from_texts
 from roblox_piano.recognition.program_runner import ProgramError, ProgramRunner
 from roblox_piano.recognition.scanned_pdf import PictureReader
+from roblox_piano.recognition.tempo_guess import guess_bpm
+from roblox_piano.score.model import Note
 
 MUSICXML = (
     "<score-partwise><part><measure><attributes><divisions>1</divisions></attributes>"
@@ -216,3 +218,22 @@ def test_reports_slow_failing_and_missing_programs() -> None:
         runner.run([sys.executable, "-c", "raise SystemExit('broken')"], 60)
     with pytest.raises(ProgramError, match="could not be started"):
         runner.run(["no-such-program-here"], 60)
+
+
+@pytest.mark.parametrize(
+    ("notes_per_beat", "bpm"),
+    [(4, 120), (6, 120), (8, 60)],
+)
+def test_guesses_a_slow_tempo_for_very_short_notes(notes_per_beat: int, bpm: int) -> None:
+    quarters = [Note(float(beat), 60, 1.0) for beat in range(30)]
+    run = [
+        Note(30 + step / notes_per_beat, 62, 1 / notes_per_beat)
+        for step in range(3 * notes_per_beat)
+    ]
+    assert guess_bpm([*quarters, *run]) == bpm
+
+
+def test_one_ornament_does_not_slow_the_song() -> None:
+    quarters = [Note(float(beat), 60, 1.0) for beat in range(40)]
+    ornament = [Note(40 + step / 8, 62, 0.125) for step in range(8)]
+    assert guess_bpm([*quarters, *ornament]) == 120

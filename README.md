@@ -56,7 +56,7 @@ Some games don't allow autoplayers, so follow the rules of the game you're in.
 - Reading takes about a minute per page. You can play other songs while you wait.
 - Finished songs are kept in `.song_cache`, so they open straight away next time. Delete that folder to read them again.
 
-**A scanned song plays at the wrong speed.** It uses the tempo printed above the first bar, such as ♩ = 125. If it can't read one, it plays at 120 BPM and tells you. Fix it with the speed slider.
+**A scanned song plays at the wrong speed.** It uses the tempo printed above the first bar, such as ♩ = 125. If it can't read one, it plays at 120 BPM, or 60 when the song has a lot of very short notes, and tells you. Fix it with the speed slider.
 
 **Some notes are wrong.** Reading sheet music is not perfect, and busy scores are harder. A warning names the bars that didn't add up.
 

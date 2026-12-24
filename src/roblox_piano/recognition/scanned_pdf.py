@@ -13,18 +13,14 @@ from roblox_piano.recognition.errors import ScannedPdfError
 from roblox_piano.recognition.picture_engine import PictureEngine
 from roblox_piano.recognition.picture_tempo import read_picture_tempo
 from roblox_piano.recognition.program_runner import ProgramError, ProgramRunner
-from roblox_piano.score.model import Score
+from roblox_piano.recognition.tempo_guess import USUAL_BPM, guess_bpm
+from roblox_piano.score.model import Score, TempoChange
 from roblox_piano.score.musicxml import MusicXmlError, read_musicxml
 
-PICTURE_READER_VERSION = 1
+PICTURE_READER_VERSION = 2
 ENGINE_MODULE = "homr.main"
-DEFAULT_BPM = 120
 PAGE_COUNT_LINE = re.compile(r"Merging (\d+) files:")
 PAGE_START_LINE = re.compile(r"Processing .*\.png$")
-NO_TEMPO_WARNING = (
-    f"No tempo could be read from this picture, so it plays at {DEFAULT_BPM} BPM. "
-    "Use the speed slider if that sounds wrong."
-)
 
 
 class PageCounter:
@@ -63,9 +59,10 @@ class PictureReader:
             sheet = Path(folder) / "sheet.pdf"
             shutil.copyfile(path, sheet)
             bpm = read_picture_tempo(self._engine, sheet)
-            score = self._read_notes(sheet, path.name, bpm or DEFAULT_BPM, show_progress)
-        warnings = score.warnings if bpm is not None else (NO_TEMPO_WARNING, *score.warnings)
-        return replace(score, title=path.stem, warnings=warnings)
+            score = self._read_notes(sheet, path.name, bpm or USUAL_BPM, show_progress)
+        if bpm is None:
+            score = _with_guessed_tempo(score)
+        return replace(score, title=path.stem)
 
     def close(self) -> None:
         self._runner.close()
@@ -83,3 +80,16 @@ class PictureReader:
             return read_musicxml(sheet.with_suffix(".musicxml"))
         except (ProgramError, MusicXmlError, OSError) as error:
             raise ScannedPdfError(f"No music could be read from {name}. ({error})") from error
+
+
+def _with_guessed_tempo(score: Score) -> Score:
+    bpm = guess_bpm(score.notes)
+    warning = (
+        f"No tempo could be read from this picture, so it plays at {bpm} BPM. "
+        "Use the speed slider if that sounds wrong."
+    )
+    return replace(
+        score,
+        tempo_changes=(TempoChange(0.0, float(bpm)),),
+        warnings=(warning, *score.warnings),
+    )

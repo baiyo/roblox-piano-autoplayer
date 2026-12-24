@@ -98,12 +98,18 @@ def _separate_strikes(strokes: list[_TimedStroke]) -> list[_TimedStroke]:
     return separated
 
 
+def _opening_beat(score: Score) -> float:
+    first_beat = min((note.start_beat for note in score.notes), default=0.0)
+    return max((start for start in score.measure_starts if start <= first_beat), default=0.0)
+
+
 def build_schedule(
     score: Score,
     key_map: KeyMap,
     options: ScheduleOptions = ScheduleOptions(),
 ) -> Schedule:
     tempo_map = TempoMap(score.tempo_changes)
+    opening_seconds = tempo_map.seconds_at(_opening_beat(score))
     pedal_spans = sorted(score.pedal_spans)
     has_dynamics = len({note.loudness for note in score.notes}) > 1
     jitter_source = random.Random(options.humanise_seed)
@@ -123,8 +129,9 @@ def build_schedule(
                 options.humanise_seconds,
             )
         jitter = jitter_by_beat[note.start_beat]
-        start = tempo_map.seconds_at(note.start_beat) / options.speed
-        end = tempo_map.seconds_at(_sounding_end_beat(note, pedal_spans)) / options.speed
+        start = (tempo_map.seconds_at(note.start_beat) - opening_seconds) / options.speed
+        end_beat = _sounding_end_beat(note, pedal_spans)
+        end = (tempo_map.seconds_at(end_beat) - opening_seconds) / options.speed
         if note.is_slurred:
             end += SLUR_OVERLAP_SECONDS
         strokes_by_key[stroke.physical_key].append(
