@@ -8,8 +8,9 @@ from collections.abc import Sequence
 
 import pytest
 
-from roblox_piano.playback.interfaces import PlayerCommand
+from roblox_piano.playback.interfaces import PianoButton, PlayerCommand, PlayerRequest, SeekRequest
 from roblox_piano.playback.key_map import KeyStroke, load_key_map
+from roblox_piano.playback.piano_panel import LoudnessMode, PianoPanel, PianoState
 from roblox_piano.playback.player import Player
 from roblox_piano.playback.scan_code_sender import ScanCodeInput, ScanCodeSender
 from roblox_piano.playback.scheduler import build_schedule
@@ -36,14 +37,14 @@ class ScriptedControls:
     def __init__(
         self,
         clock: FakeClock,
-        commands: list[tuple[float, PlayerCommand]],
+        commands: list[tuple[float, PlayerRequest]],
         unfocused: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         self._clock = clock
         self._commands = commands
         self._unfocused = unfocused
 
-    def poll_command(self) -> PlayerCommand | None:
+    def poll_command(self) -> PlayerRequest | None:
         if self._commands and self._clock.time >= self._commands[0][0]:
             return self._commands.pop(0)[1]
         return None
@@ -57,6 +58,7 @@ class RecordingSender:
         self._clock = clock
         self.presses: list[tuple[float, list[str]]] = []
         self.held: set[str] = set()
+        self.velocities: list[int] = []
 
     def press(self, strokes: Sequence[KeyStroke]) -> None:
         self.presses.append((round(self._clock.time, 2), [stroke.label for stroke in strokes]))
@@ -68,17 +70,31 @@ class RecordingSender:
     def release_all(self) -> None:
         self.held.clear()
 
+    def set_velocity(self, loudness: int) -> None:
+        self.velocities.append(loudness)
+
+
+class RecordingButtons:
+    def __init__(self) -> None:
+        self.pressed: list[PianoButton] = []
+
+    def press(self, button: PianoButton) -> None:
+        self.pressed.append(button)
+
 
 def run_player(
-    commands: list[tuple[float, PlayerCommand]],
+    commands: list[tuple[float, PlayerRequest]],
     unfocused: tuple[float, float] = (0.0, 0.0),
+    buttons: RecordingButtons | None = None,
 ) -> tuple[RecordingSender, list[str]]:
+    buttons = buttons or RecordingButtons()
     score = Score("Test", (Note(0, 60, 1), Note(0, 64, 1), Note(1, 62, 1)), (TempoChange(0, 60),))
     clock = FakeClock()
     sender = RecordingSender(clock)
     messages: list[str] = []
     controls = ScriptedControls(clock, commands, unfocused)
-    Player(build_schedule(score, KEY_MAP), sender, controls, clock, messages.append).run()
+    panel = PianoPanel(sender, buttons, PianoState(), LoudnessMode.VOLUME)
+    Player(build_schedule(score, KEY_MAP), sender, panel, controls, clock, messages.append).run()
     return sender, messages
 
 
@@ -173,3 +189,59 @@ def test_native_input_layout() -> None:
 def test_other_systems_get_a_clear_message() -> None:
     with pytest.raises(OSError, match="needs Windows"):
         WindowsDesktop(allow_any_window=False)
+
+
+def test_seek_jumps_and_keeps_playing() -> None:
+    sender, _ = run_player(
+        [
+            (1, PlayerCommand.TOGGLE_PAUSE),
+            (1.1, SeekRequest(0.9)),
+            (5, PlayerCommand.QUIT),
+        ]
+    )
+    assert [labels for _, labels in sender.presses] == [["t", "u"], ["y"]]
+    assert sender.presses[1][0] == pytest.approx(1.2, abs=0.011)
+
+
+def test_transpose_presses_the_piano_buttons_while_playing() -> None:
+    buttons = RecordingButtons()
+    _, messages = run_player(
+        [
+            (1, PlayerCommand.TOGGLE_PAUSE),
+            (1.2, PlayerCommand.TRANSPOSE_UP),
+            (1.4, PlayerCommand.TRANSPOSE_DOWN),
+            (1.5, PlayerCommand.TRANSPOSE_DOWN),
+            (5, PlayerCommand.QUIT),
+        ],
+        buttons=buttons,
+    )
+    assert buttons.pressed == [
+        PianoButton.TRANSPOSE_UP,
+        PianoButton.TRANSPOSE_DOWN,
+        PianoButton.TRANSPOSE_DOWN,
+    ]
+    assert "Transpose: -1" in messages
+
+
+def test_volume_catches_up_only_as_fast_as_there_is_time() -> None:
+    buttons = RecordingButtons()
+    state = PianoState()
+    panel = PianoPanel(RecordingSender(FakeClock()), buttons, state, LoudnessMode.VOLUME)
+    panel.prepare_loudness(56, 0.07)
+    assert buttons.pressed == [PianoButton.VOLUME_DOWN] * 2
+    assert state.volume_percent == 80
+    panel.prepare_loudness(56, 1.0)
+    assert state.volume_percent == 50
+    panel.prepare_loudness(112, 1.0)
+    assert buttons.pressed[-5:] == [PianoButton.VOLUME_UP] * 5
+
+
+def test_velocity_never_borrows_a_held_note_key() -> None:
+    sent: list[ScanCodeInput] = []
+    sender = ScanCodeSender(sent.extend, lambda _: None, 0.0)
+    sender.press([KEY_MAP[60]])
+    sent.clear()
+    for loudness in range(128):
+        sender.set_velocity(loudness)
+    assert sent
+    assert all(item.scan_code != T_KEY for item in sent)

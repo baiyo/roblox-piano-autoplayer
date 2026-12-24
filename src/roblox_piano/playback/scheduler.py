@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import random
+from bisect import bisect_right
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import IntEnum
 
 from roblox_piano.playback.key_map import KeyMap, KeyStroke
+from roblox_piano.playback.piano_panel import FULL_LOUDNESS
 from roblox_piano.playback.tempo_map import TempoMap
-from roblox_piano.score.model import Note, Score
+from roblox_piano.score.model import Note, PedalSpan, Score
 
 MINIMUM_HOLD_SECONDS = 0.03
 RESTRIKE_GAP_SECONDS = 0.03
+SLUR_OVERLAP_SECONDS = 0.05
 TIME_DECIMALS = 4
 DEFAULT_HUMANISE_SECONDS = 0.012
 
@@ -28,6 +32,7 @@ class KeyEvent:
     action: KeyAction
     stroke: KeyStroke
     midi_pitch: int
+    loudness: int
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,15 @@ class _TimedStroke:
     end_seconds: float
     midi_pitch: int
     stroke: KeyStroke
+    loudness: int
+
+
+def _sounding_end_beat(note: Note, pedal_spans: Sequence[PedalSpan]) -> float:
+    end_beat = note.start_beat + note.duration_beats
+    index = bisect_right(pedal_spans, end_beat, key=lambda span: span.start_beat) - 1
+    if index < 0 or pedal_spans[index].start_beat == end_beat:
+        return end_beat
+    return max(end_beat, pedal_spans[index].end_beat)
 
 
 def _merge_unisons(strokes: list[_TimedStroke]) -> list[_TimedStroke]:
@@ -90,6 +104,8 @@ def build_schedule(
     options: ScheduleOptions = ScheduleOptions(),
 ) -> Schedule:
     tempo_map = TempoMap(score.tempo_changes)
+    pedal_spans = sorted(score.pedal_spans)
+    has_dynamics = len({note.loudness for note in score.notes}) > 1
     jitter_source = random.Random(options.humanise_seed)
     jitter_by_beat: dict[float, float] = {}
     strokes_by_key: defaultdict[str, list[_TimedStroke]] = defaultdict(list)
@@ -108,13 +124,16 @@ def build_schedule(
             )
         jitter = jitter_by_beat[note.start_beat]
         start = tempo_map.seconds_at(note.start_beat) / options.speed
-        end = tempo_map.seconds_at(note.start_beat + note.duration_beats) / options.speed
+        end = tempo_map.seconds_at(_sounding_end_beat(note, pedal_spans)) / options.speed
+        if note.is_slurred:
+            end += SLUR_OVERLAP_SECONDS
         strokes_by_key[stroke.physical_key].append(
             _TimedStroke(
                 start_seconds=round(max(0.0, start + jitter), TIME_DECIMALS),
                 end_seconds=end,
                 midi_pitch=midi_pitch,
                 stroke=stroke,
+                loudness=note.loudness if has_dynamics else FULL_LOUDNESS,
             )
         )
 
@@ -123,7 +142,18 @@ def build_schedule(
         for timed in _separate_strikes(strokes):
             press_time = round(timed.start_seconds, TIME_DECIMALS)
             release_time = round(timed.end_seconds, TIME_DECIMALS)
-            events.append(KeyEvent(press_time, KeyAction.PRESS, timed.stroke, timed.midi_pitch))
-            events.append(KeyEvent(release_time, KeyAction.RELEASE, timed.stroke, timed.midi_pitch))
+            for time_seconds, action in (
+                (press_time, KeyAction.PRESS),
+                (release_time, KeyAction.RELEASE),
+            ):
+                events.append(
+                    KeyEvent(
+                        time_seconds,
+                        action,
+                        timed.stroke,
+                        timed.midi_pitch,
+                        timed.loudness,
+                    )
+                )
     events.sort(key=lambda event: (event.time_seconds, event.action, event.midi_pitch))
     return Schedule(tuple(events), tuple(out_of_range_notes))

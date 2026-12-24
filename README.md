@@ -18,16 +18,27 @@ Give it a sheet music PDF and it plays the song on a Roblox piano by pressing th
 | F6 | Play or pause |
 | F7 | Back to the start |
 | F8 | Close the song |
+| Page Up, Page Down | Transpose up or down, even while playing |
 
 It only presses keys while Roblox is the active window. If you click away, it pauses.
 
-Use the speed slider to play faster or slower.
+Use the speed slider to play faster or slower. Click the timeline to jump to another part of the song.
+
+## Transpose and loudness
+
+It clicks the arrows next to **Transpose** and **Volume** on the piano. Crescendos and loud or soft marks in the sheet move the volume up and down.
+
+- Before you start the player, set the piano to transpose 0 and volume 100%. The player counts its own clicks from there.
+- Keep the player window off the piano's arrows, or it clicks itself.
+- If it clicks the wrong place, press **Set spots**, then follow the steps at the bottom of the window.
+- If your piano uses the arrow keys instead, change **Press piano buttons with** to **Arrow keys**.
+- **Velocity keys** suits pianos where Alt plus a key sets how hard notes are hit. On other pianos it can play wrong notes.
+
+Turn the piano's own **Sustain** off to hear held and short notes properly.
 
 ## Which pianos work
 
 It uses the 88-key layout, where underlined keys are Ctrl and capitals and symbols are Shift. The middle 61 keys, from `1` to `m`, are the same on ordinary Roblox pianos. Songs that go very low or very high need the 88-key piano.
-
-Keep the piano's own transposition at 0.
 
 Some games don't allow autoplayers, so follow the rules of the game you're in.
 
@@ -64,4 +75,4 @@ Run these with `.venv\Scripts\python -m roblox_piano`:
 
 ## Credits
 
-The PDF reader recognises symbols using shapes measured from the Bravura, Leland, Edwin and Emmentaler fonts. Their licences are in `licenses`.
+The PDF reader recognises symbols using shapes measured from the Bravura, Leland, Edwin, Emmentaler and Liberation Serif fonts. Their licences are in `licenses`.

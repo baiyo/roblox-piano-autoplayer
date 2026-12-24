@@ -7,7 +7,7 @@ import pytest
 from roblox_piano.playback.key_map import Modifier, load_key_map
 from roblox_piano.playback.scheduler import KeyAction, Schedule, ScheduleOptions, build_schedule
 from roblox_piano.playback.text_sheet import format_text_sheet
-from roblox_piano.score.model import Note, Score, TempoChange
+from roblox_piano.score.model import Note, PedalSpan, Score, TempoChange
 
 KEY_MAP = load_key_map()
 
@@ -105,3 +105,14 @@ def test_humanise_keeps_chords_together() -> None:
     score = make_score(Note(2, 60, 1), Note(2, 64, 1), Note(2, 67, 1))
     schedule = build_schedule(score, KEY_MAP, ScheduleOptions(humanise_seconds=0.02))
     assert len(set(times(schedule, KeyAction.PRESS))) == 1
+
+
+def test_slurred_notes_overlap_and_pedal_holds_notes() -> None:
+    score = Score(
+        "Test",
+        (Note(0, 60, 1, is_slurred=True), Note(1, 62, 1), Note(4, 64, 1)),
+        (TempoChange(0, 60),),
+        pedal_spans=(PedalSpan(4, 8),),
+    )
+    releases = times(build_schedule(score, KEY_MAP), KeyAction.RELEASE)
+    assert releases == [1.05, 2, 8]

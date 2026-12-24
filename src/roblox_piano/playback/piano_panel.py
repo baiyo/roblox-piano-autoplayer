@@ -5,17 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from roblox_piano.playback.interfaces import KeySender, PianoControl
+from roblox_piano.playback.interfaces import KeySender, PianoButton, PianoButtons
 
 FULL_LOUDNESS = 112
 VOLUME_STEP_PERCENT = 10
 LOWEST_VOLUME_PERCENT = 20
 FULL_VOLUME_PERCENT = 100
 TRANSPOSE_LIMIT = 12
+BUTTON_PRESS_SECONDS = 0.03
 
 
 class LoudnessMode(Enum):
-    VOLUME = "Volume keys"
+    VOLUME = "Volume buttons"
     VELOCITY = "Velocity keys"
     OFF = "Off"
 
@@ -31,9 +32,21 @@ class PianoState:
         self.wanted_transposition = max(-TRANSPOSE_LIMIT, min(TRANSPOSE_LIMIT, shifted))
 
 
+def volume_for(loudness: int) -> int:
+    steps = round(loudness * FULL_VOLUME_PERCENT / FULL_LOUDNESS / VOLUME_STEP_PERCENT)
+    return max(LOWEST_VOLUME_PERCENT, min(FULL_VOLUME_PERCENT, steps * VOLUME_STEP_PERCENT))
+
+
 class PianoPanel:
-    def __init__(self, sender: KeySender, state: PianoState, mode: LoudnessMode) -> None:
+    def __init__(
+        self,
+        sender: KeySender,
+        buttons: PianoButtons,
+        state: PianoState,
+        mode: LoudnessMode,
+    ) -> None:
         self._sender = sender
+        self._buttons = buttons
         self._state = state
         self._mode = mode
         self._velocity: int | None = None
@@ -43,27 +56,25 @@ class PianoPanel:
         return self._state.wanted_transposition
 
     def apply_transposition(self) -> None:
-        change = self._state.wanted_transposition - self._state.transposition
-        if change == 0:
-            return
-        control = PianoControl.TRANSPOSE_UP if change > 0 else PianoControl.TRANSPOSE_DOWN
-        self._sender.tap_control(control, abs(change))
-        self._state.transposition += change
+        while self._state.transposition != self._state.wanted_transposition:
+            is_up = self._state.transposition < self._state.wanted_transposition
+            self._buttons.press(
+                PianoButton.TRANSPOSE_UP if is_up else PianoButton.TRANSPOSE_DOWN
+            )
+            self._state.transposition += 1 if is_up else -1
 
-    def set_loudness(self, loudness: int) -> None:
-        if self._mode is LoudnessMode.VOLUME:
-            self._set_volume(loudness)
-        elif self._mode is LoudnessMode.VELOCITY and loudness != self._velocity:
+    def prepare_loudness(self, loudness: int, available_seconds: float) -> None:
+        if self._mode is not LoudnessMode.VOLUME:
+            return
+        target = volume_for(loudness)
+        remaining = available_seconds
+        while self._state.volume_percent != target and remaining >= BUTTON_PRESS_SECONDS:
+            is_up = self._state.volume_percent < target
+            self._buttons.press(PianoButton.VOLUME_UP if is_up else PianoButton.VOLUME_DOWN)
+            self._state.volume_percent += VOLUME_STEP_PERCENT if is_up else -VOLUME_STEP_PERCENT
+            remaining -= BUTTON_PRESS_SECONDS
+
+    def strike_with(self, loudness: int) -> None:
+        if self._mode is LoudnessMode.VELOCITY and loudness != self._velocity:
             self._sender.set_velocity(loudness)
             self._velocity = loudness
-
-    def _set_volume(self, loudness: int) -> None:
-        steps = round(loudness * FULL_VOLUME_PERCENT / FULL_LOUDNESS / VOLUME_STEP_PERCENT)
-        percent = steps * VOLUME_STEP_PERCENT
-        percent = max(LOWEST_VOLUME_PERCENT, min(FULL_VOLUME_PERCENT, percent))
-        change = (percent - self._state.volume_percent) // VOLUME_STEP_PERCENT
-        if change == 0:
-            return
-        control = PianoControl.VOLUME_UP if change > 0 else PianoControl.VOLUME_DOWN
-        self._sender.tap_control(control, abs(change))
-        self._state.volume_percent = percent

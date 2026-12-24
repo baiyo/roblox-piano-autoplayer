@@ -10,11 +10,22 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
 
+from roblox_piano.gui.button_setup import ButtonSetup
 from roblox_piano.gui.playback_session import PlaybackSession
 from roblox_piano.gui.theme import Theme, load_theme
+from roblox_piano.gui.timeline import Timeline, format_time
 from roblox_piano.library.sheet_loader import SheetError, load_sheet
 from roblox_piano.library.song_folder import SongFolder
+from roblox_piano.playback.button_spots import (
+    ButtonSpots,
+    ButtonSpotsError,
+    load_button_spots,
+    save_button_spots,
+)
 from roblox_piano.playback.key_map import load_key_map
+from roblox_piano.playback.piano_buttons import ButtonMethod
+from roblox_piano.playback.piano_link import PianoSettings
+from roblox_piano.playback.piano_panel import LoudnessMode, PianoState
 from roblox_piano.playback.scheduler import (
     DEFAULT_HUMANISE_SECONDS,
     ScheduleOptions,
@@ -24,11 +35,17 @@ from roblox_piano.score.model import Score
 
 MESSAGE_POLL_MILLISECONDS = 50
 FOLDER_POLL_MILLISECONDS = 2000
-WRAP_WIDTH = 340
+WRAP_WIDTH = 380
 
 
 class SongPicker:
-    def __init__(self, root: tk.Tk, folder: SongFolder, theme: Theme) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        folder: SongFolder,
+        theme: Theme,
+        button_spots_path: Path,
+    ) -> None:
         self._root = root
         self._folder = folder
         self._theme = theme
@@ -37,10 +54,16 @@ class SongPicker:
         self._selected_song: Path | None = None
         self._score: Score | None = None
         self._session: PlaybackSession | None = None
-        self._session_speed = 1.0
+        self._session_settings: tuple[float, str, str] | None = None
+        self._piano = PianoState()
+        self._button_spots_path = button_spots_path
+        self._button_setup: ButtonSetup | None = None
         self._actions: SimpleQueue[Callable[[], None]] = SimpleQueue()
         self._search_text = tk.StringVar(root)
         self._speed = tk.DoubleVar(root, value=1.0)
+        self._loudness = tk.StringVar(root, value=LoudnessMode.VOLUME.value)
+        self._button_method = tk.StringVar(root, value=ButtonMethod.MOUSE.value)
+        self._transposition = tk.StringVar(root, value="0")
         self._song_info = tk.StringVar(root, value="Pick a song to load it.")
         self._status = tk.StringVar(root)
         self._build_window()
@@ -84,6 +107,8 @@ class SongPicker:
                 wraplength=WRAP_WIDTH,
                 justify="left",
             ).pack(anchor="w", pady=(8, 0))
+        self._timeline = Timeline(controls, theme, self._seek)
+        self._timeline.frame.pack(fill="x", pady=(8, 0))
         tk.Scale(
             controls,
             variable=self._speed,
@@ -98,12 +123,59 @@ class SongPicker:
             troughcolor=theme.surface,
             highlightthickness=0,
             borderwidth=0,
-        ).pack(fill="x", pady=(8, 8))
+        ).pack(fill="x", pady=(8, 0))
+        self._build_piano_settings(controls)
         buttons = tk.Frame(controls, background=theme.background)
         buttons.pack(fill="x")
         self._button(buttons, "Play", self._play, is_primary=True)
         self._button(buttons, "Stop", self._stop)
         self._button(buttons, "Open songs folder", self._open_folder)
+
+    def _build_piano_settings(self, parent: tk.Frame) -> None:
+        theme = self._theme
+        transpose_row = self._setting_row(parent, "Transpose")
+        self._button(transpose_row, "-", lambda: self._shift_transposition(-1))
+        tk.Label(
+            transpose_row,
+            textvariable=self._transposition,
+            width=3,
+            font=theme.body_font,
+            foreground=theme.accent,
+            background=theme.background,
+        ).pack(side="left", padx=(0, 8))
+        self._button(transpose_row, "+", lambda: self._shift_transposition(1))
+        loudness_row = self._setting_row(parent, "Loudness")
+        self._menu(loudness_row, self._loudness, [mode.value for mode in LoudnessMode])
+        method_row = self._setting_row(parent, "Press piano buttons with")
+        self._menu(method_row, self._button_method, [method.value for method in ButtonMethod])
+        self._button(method_row, "Set spots", self._set_button_spots)
+        method_row.pack_configure(pady=(8, 12))
+
+    def _setting_row(self, parent: tk.Frame, text: str) -> tk.Frame:
+        row = tk.Frame(parent, background=self._theme.background)
+        row.pack(fill="x", pady=(8, 0))
+        tk.Label(
+            row,
+            text=text,
+            font=self._theme.small_font,
+            foreground=self._theme.text,
+            background=self._theme.background,
+        ).pack(side="left", padx=(0, 8))
+        return row
+
+    def _menu(self, parent: tk.Frame, variable: tk.StringVar, choices: list[str]) -> None:
+        theme = self._theme
+        menu = tk.OptionMenu(parent, variable, *choices)
+        menu.configure(
+            font=theme.small_font,
+            background=theme.surface,
+            foreground=theme.text,
+            activebackground=theme.selected,
+            activeforeground=theme.text,
+            highlightthickness=0,
+            relief="flat",
+        )
+        menu.pack(side="left", padx=(0, 8))
 
     def _build_song_list(self) -> None:
         theme = self._theme
@@ -182,6 +254,7 @@ class SongPicker:
         if not selection:
             return
         song = self._songs[selection[0]]
+        self._cancel_button_setup()
         self._close_session()
         self._selected_song = song
         self._score = None
@@ -225,21 +298,32 @@ class SongPicker:
         if not schedule.events:
             self._status.set("There are no notes to play in this sheet.")
             return
-        minutes, seconds = divmod(round(schedule.duration_seconds), 60)
+        self._timeline.set_duration(schedule.duration_seconds)
         details = [
-            f"{self._selected_song.stem}: {len(self._score.notes)} notes, {minutes}:{seconds:02d}",
+            f"{self._selected_song.stem}: {len(self._score.notes)} notes, "
+            f"{format_time(schedule.duration_seconds)}",
             *self._score.warnings[:2],
         ]
         if schedule.out_of_range_notes:
             details.append(f"{len(schedule.out_of_range_notes)} notes are outside the 88 keys.")
         self._song_info.set("\n".join(details))
         try:
-            session = PlaybackSession(schedule, self._show_status_later)
-        except OSError as error:
+            settings = PianoSettings(
+                load_button_spots(self._button_spots_path),
+                ButtonMethod(self._button_method.get()),
+                LoudnessMode(self._loudness.get()),
+            )
+            session = PlaybackSession(
+                schedule,
+                self._piano,
+                settings,
+                self._show_status_later,
+            )
+        except (ButtonSpotsError, OSError) as error:
             self._status.set(str(error))
             return
         self._session = session
-        self._session_speed = speed
+        self._session_settings = self._current_settings()
         session.start()
 
     def _show_status_later(self, message: str) -> None:
@@ -250,11 +334,51 @@ class SongPicker:
             if self._selected_song is None:
                 self._status.set("Pick a song first.")
             return
-        session = self._session
-        if session is None or not session.is_running or self._speed.get() != self._session_speed:
-            self._open_session()
+        self._ensure_session()
         if self._session is not None:
             self._session.play()
+
+    def _ensure_session(self) -> None:
+        self._cancel_button_setup()
+        is_open = self._session is not None and self._session.is_running
+        if not is_open or self._session_settings != self._current_settings():
+            self._open_session()
+
+    def _current_settings(self) -> tuple[float, str, str]:
+        return self._speed.get(), self._loudness.get(), self._button_method.get()
+
+    def _seek(self, seconds: float) -> None:
+        old_speed = self._session_settings[0] if self._session_settings else self._speed.get()
+        self._ensure_session()
+        if self._session is not None:
+            self._session.seek(seconds * old_speed / self._speed.get())
+
+    def _shift_transposition(self, semitones: int) -> None:
+        self._piano.shift_transposition(semitones)
+
+    def _set_button_spots(self) -> None:
+        self._cancel_button_setup()
+        self._close_session()
+        try:
+            self._button_setup = ButtonSetup(self._root, self._status.set, self._save_button_spots)
+        except OSError as error:
+            self._status.set(str(error))
+            return
+        self._button_setup.start()
+
+    def _cancel_button_setup(self) -> None:
+        if self._button_setup is not None:
+            self._button_setup.cancel()
+            self._button_setup = None
+
+    def _save_button_spots(self, spots: ButtonSpots) -> None:
+        self._button_setup = None
+        try:
+            save_button_spots(spots, self._button_spots_path)
+        except OSError as error:
+            self._status.set(f"The button spots could not be saved: {error}")
+            return
+        self._status.set("Button spots saved. Press Play when you're ready.")
 
     def _stop(self) -> None:
         if self._session is not None:
@@ -270,6 +394,9 @@ class SongPicker:
                 self._actions.get_nowait()()
         except Empty:
             pass
+        self._transposition.set(f"{self._piano.wanted_transposition:+d}")
+        if self._session is not None:
+            self._timeline.show_position(self._session.position_seconds)
         self._root.after(MESSAGE_POLL_MILLISECONDS, self._run_actions)
 
     def _close_session(self) -> None:
@@ -282,7 +409,7 @@ class SongPicker:
         self._root.destroy()
 
 
-def open_song_picker(songs_folder: Path) -> None:
+def open_song_picker(songs_folder: Path, button_spots_path: Path) -> None:
     root = tk.Tk()
-    SongPicker(root, SongFolder(songs_folder), load_theme())
+    SongPicker(root, SongFolder(songs_folder), load_theme(), button_spots_path)
     root.mainloop()

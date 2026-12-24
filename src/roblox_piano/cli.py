@@ -10,9 +10,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from roblox_piano.library.sheet_loader import SheetError, load_sheet
+from roblox_piano.playback.button_spots import ButtonSpotsError, load_button_spots
 from roblox_piano.playback.key_map import load_key_map
-from roblox_piano.playback.player import Player
-from roblox_piano.playback.scan_code_sender import DEFAULT_MODIFIER_GAP_SECONDS, ScanCodeSender
+from roblox_piano.playback.piano_buttons import ButtonMethod
+from roblox_piano.playback.piano_link import PianoSettings, build_player
+from roblox_piano.playback.piano_panel import LoudnessMode, PianoState
+from roblox_piano.playback.scan_code_sender import DEFAULT_MODIFIER_GAP_SECONDS
 from roblox_piano.playback.scheduler import (
     DEFAULT_HUMANISE_SECONDS,
     KeyAction,
@@ -28,6 +31,7 @@ from roblox_piano.score.model import Score
 from roblox_piano.score.storage import save_score
 
 DEFAULT_SONGS_FOLDER = Path("songs")
+BUTTON_SPOTS_PATH = Path("piano_buttons.json")
 
 
 def _number_between(minimum: float, maximum: float) -> Callable[[str], float]:
@@ -92,12 +96,13 @@ def _play(arguments: argparse.Namespace) -> None:
     print(f"Length: {schedule.duration_seconds:.0f} seconds")
     clock = SystemClock()
     with WindowsDesktop(allow_any_window=arguments.any_window) as desktop:
-        sender = ScanCodeSender(
-            desktop.send_inputs,
-            clock.sleep,
+        settings = PianoSettings(
+            load_button_spots(BUTTON_SPOTS_PATH),
+            ButtonMethod[arguments.buttons.upper()],
+            LoudnessMode[arguments.loudness.upper()],
             arguments.modifier_gap / 1000,
         )
-        Player(schedule, sender, desktop, clock, print).run()
+        build_player(schedule, desktop, desktop, clock, PianoState(), settings, print).run()
 
 
 def _convert(arguments: argparse.Namespace) -> None:
@@ -120,7 +125,7 @@ def _show_keys(arguments: argparse.Namespace) -> None:
 def _pick_song(arguments: argparse.Namespace) -> None:
     from roblox_piano.gui.song_picker import open_song_picker
 
-    open_song_picker(arguments.songs)
+    open_song_picker(arguments.songs, BUTTON_SPOTS_PATH)
 
 
 def _add_transpose(parser: argparse.ArgumentParser) -> None:
@@ -156,6 +161,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="MS",
         help="raise this if black keys play as white keys",
     )
+    play.add_argument(
+        "--loudness",
+        choices=[mode.name.lower() for mode in LoudnessMode],
+        default=LoudnessMode.VOLUME.name.lower(),
+        help="how to play loud and soft notes",
+    )
+    play.add_argument(
+        "--buttons",
+        choices=[method.name.lower() for method in ButtonMethod],
+        default=ButtonMethod.MOUSE.name.lower(),
+        help="how to press the piano's transpose and volume buttons",
+    )
     play.add_argument("--any-window", action="store_true", help="type into any active window")
     play.add_argument("--dry-run", action="store_true", help="print the keys without pressing them")
     play.set_defaults(run=_play)
@@ -184,7 +201,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     try:
         arguments.run(arguments)
-    except (SheetError, OSError) as error:
+    except (SheetError, ButtonSpotsError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):

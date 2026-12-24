@@ -26,11 +26,11 @@ class SeekRequest:
 PlayerRequest = PlayerCommand | SeekRequest
 
 
-class PianoControl(Enum):
-    VOLUME_UP = auto()
-    VOLUME_DOWN = auto()
-    TRANSPOSE_UP = auto()
-    TRANSPOSE_DOWN = auto()
+class PianoButton(Enum):
+    TRANSPOSE_UP = "Transpose up"
+    TRANSPOSE_DOWN = "Transpose down"
+    VOLUME_UP = "Volume up"
+    VOLUME_DOWN = "Volume down"
 
 
 class KeySender(Protocol):
@@ -40,9 +40,11 @@ class KeySender(Protocol):
 
     def release_all(self) -> None: ...
 
-    def tap_control(self, control: PianoControl, count: int) -> None: ...
-
     def set_velocity(self, loudness: int) -> None: ...
+
+
+class PianoButtons(Protocol):
+    def press(self, button: PianoButton) -> None: ...
 
 
 class PlayerControls(Protocol):

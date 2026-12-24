@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from queue import Empty, SimpleQueue
 from threading import Event, Thread
 
-from roblox_piano.playback.interfaces import Clock, PlayerCommand, PlayerControls
-from roblox_piano.playback.player import Player
-from roblox_piano.playback.scan_code_sender import DEFAULT_MODIFIER_GAP_SECONDS, ScanCodeSender
+from roblox_piano.playback.interfaces import (
+    Clock,
+    PlayerCommand,
+    PlayerControls,
+    PlayerRequest,
+    SeekRequest,
+)
+from roblox_piano.playback.piano_link import PianoSettings, build_player
+from roblox_piano.playback.piano_panel import PianoState
 from roblox_piano.playback.scheduler import Schedule
 from roblox_piano.playback.system_clock import SystemClock
 from roblox_piano.playback.windows_desktop import WindowsDesktop
@@ -22,7 +29,11 @@ class SessionControls:
         self._play_requested = Event()
         self._stop_requested = Event()
         self._close_requested = Event()
+        self._seek_requests: SimpleQueue[SeekRequest] = SimpleQueue()
         self._focused_since: float | None = None
+
+    def request_seek(self, seconds: float) -> None:
+        self._seek_requests.put(SeekRequest(seconds))
 
     def request_play(self) -> None:
         self._play_requested.set()
@@ -40,15 +51,20 @@ class SessionControls:
     def is_target_focused(self) -> bool:
         return self._desktop.is_target_focused()
 
-    def poll_command(self) -> PlayerCommand | None:
+    def poll_command(self) -> PlayerRequest | None:
         if self._close_requested.is_set():
             return PlayerCommand.QUIT
         if self._stop_requested.is_set():
             self._stop_requested.clear()
             return PlayerCommand.STOP
+        try:
+            return self._seek_requests.get_nowait()
+        except Empty:
+            pass
         hotkey = self._desktop.poll_command()
         if hotkey is not None:
-            self._play_requested.clear()
+            if hotkey in (PlayerCommand.TOGGLE_PAUSE, PlayerCommand.STOP):
+                self._play_requested.clear()
             return hotkey
         if self._is_ready_to_play():
             self._play_requested.clear()
@@ -66,17 +82,35 @@ class SessionControls:
 
 
 class PlaybackSession:
-    def __init__(self, schedule: Schedule, report: Callable[[str], None]) -> None:
-        self._schedule = schedule
+    def __init__(
+        self,
+        schedule: Schedule,
+        piano: PianoState,
+        settings: PianoSettings,
+        report: Callable[[str], None],
+    ) -> None:
         self._report = report
-        self._clock = SystemClock()
+        clock = SystemClock()
         self._desktop = WindowsDesktop(allow_any_window=False)
-        self._controls = SessionControls(self._desktop, self._clock)
+        self._controls = SessionControls(self._desktop, clock)
+        self._player = build_player(
+            schedule,
+            self._desktop,
+            self._controls,
+            clock,
+            piano,
+            settings,
+            report,
+        )
         self._thread = Thread(target=self._run, daemon=True)
 
     @property
     def is_running(self) -> bool:
         return self._thread.is_alive()
+
+    @property
+    def position_seconds(self) -> float:
+        return self._player.position_seconds
 
     def start(self) -> None:
         self._thread.start()
@@ -84,6 +118,10 @@ class PlaybackSession:
     def play(self) -> None:
         self._controls.request_play()
         self._report("Now click your Roblox piano. The song starts a second later.")
+
+    def seek(self, seconds: float) -> None:
+        self._controls.request_seek(seconds)
+        self.play()
 
     def stop(self) -> None:
         self._controls.request_stop()
@@ -95,18 +133,7 @@ class PlaybackSession:
     def _run(self) -> None:
         try:
             with self._desktop:
-                sender = ScanCodeSender(
-                    self._desktop.send_inputs,
-                    self._clock.sleep,
-                    DEFAULT_MODIFIER_GAP_SECONDS,
-                )
-                Player(
-                    self._schedule,
-                    sender,
-                    self._controls,
-                    self._clock,
-                    self._report,
-                ).run()
+                self._player.run()
             if not self._controls.is_closing():
                 self._report("Song closed. Press Play to open it again.")
         except OSError as error:

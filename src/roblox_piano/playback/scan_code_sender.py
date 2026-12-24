@@ -15,6 +15,7 @@ DEFAULT_MODIFIER_GAP_SECONDS = 0.01
 class ScanCodeInput:
     scan_code: int
     is_down: bool
+    is_extended: bool = False
 
 
 def _consecutive_codes(keys: str, first_code: int) -> dict[str, int]:
@@ -31,6 +32,9 @@ MODIFIER_SCAN_CODES: dict[Modifier, int] = {
     Modifier.SHIFT: 0x2A,
     Modifier.CTRL: 0x1D,
 }
+ALT_SCAN_CODE = 0x38
+VELOCITY_KEYS = "1234567890qwertyuiopasdfghjklzxc"
+LOUDEST = 127
 PRESS_ORDER: tuple[Modifier | None, ...] = (None, Modifier.SHIFT, Modifier.CTRL)
 
 
@@ -66,6 +70,20 @@ class ScanCodeSender:
 
     def release_all(self) -> None:
         self._set_keys(sorted(self._held_codes), is_down=False)
+
+    def set_velocity(self, loudness: int) -> None:
+        wanted = loudness * (len(VELOCITY_KEYS) - 1) // LOUDEST
+        free_levels = [
+            level
+            for level, key in enumerate(VELOCITY_KEYS)
+            if KEY_SCAN_CODES[key] not in self._held_codes
+        ]
+        level = min(free_levels, key=lambda candidate: abs(candidate - wanted), default=None)
+        if level is None:
+            return
+        code = KEY_SCAN_CODES[VELOCITY_KEYS[level]]
+        self._press_with_modifier([code], ALT_SCAN_CODE)
+        self._set_keys([code], is_down=False)
 
     def _press_with_modifier(self, codes: list[int], modifier_code: int) -> None:
         self._set_keys([modifier_code], is_down=True)
