@@ -191,7 +191,10 @@ def _beat_unit_before(
     name, note = max(notes, key=lambda item: item[1].box.x0)
     has_flag = name.startswith("note8th") or any(other.startswith("flag8th") for other, _ in names)
     has_dot = any(
-        other == "augmentationDot" and shape.box.x0 > note.box.x0 for other, shape in names
+        other == "augmentationDot"
+        and shape.box.x0 > note.box.center_x
+        and note.box.y0 < shape.box.center_y < note.box.y1
+        for other, shape in names
     )
     if "Whole" in name:
         length = 4.0

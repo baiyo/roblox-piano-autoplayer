@@ -19,7 +19,6 @@ WORDS = (
     (re.compile(r"^coda$", re.I), NavigationKind.CODA),
     (re.compile(r"^fine$", re.I), NavigationKind.FINE),
 )
-TO = re.compile(r"^to$", re.I)
 SIGN_GAP = 3.0
 SIGN_REACH = 9.0
 
