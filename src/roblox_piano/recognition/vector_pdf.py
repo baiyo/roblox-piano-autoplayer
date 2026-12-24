@@ -13,7 +13,8 @@ from roblox_piano.recognition.measure_reader import MeasureReader
 from roblox_piano.recognition.page_shapes import extract_page_shapes
 from roblox_piano.recognition.performance import perform
 from roblox_piano.recognition.staves import System, find_staves, group_systems
-from roblox_piano.recognition.symbol_finder import SymbolFinder, SystemLimits
+from roblox_piano.recognition.symbol_finder import SymbolFinder
+from roblox_piano.recognition.system_shapes import SystemLimits
 from roblox_piano.score.model import Score
 
 

@@ -9,7 +9,8 @@ from importlib import resources
 
 @dataclass(frozen=True)
 class Theme:
-    window_size: str
+    window_width: int
+    window_height: int
     background: str
     surface: str
     selected: str

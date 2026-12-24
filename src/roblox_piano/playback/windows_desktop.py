@@ -26,6 +26,7 @@ MOUSEEVENTF_ABSOLUTE = 0x8000
 VIRTUAL_SCREEN_METRICS = (76, 77, 78, 79)
 ABSOLUTE_RANGE = 65535
 CLICK_GAP_SECONDS = 0.01
+TOP_LEVEL_ANCESTOR = 2
 PER_MONITOR_AWARE_V2 = -4
 KEYEVENTF_SCANCODE = 0x0008
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -114,6 +115,7 @@ class WindowsDesktop:
     def __init__(self, allow_any_window: bool) -> None:
         self._allow_any_window = allow_any_window
         self._hotkeys_down: set[int] = set()
+        self._previous_scaling: int | None = None
         self._user32 = _load_library("user32")
         self._kernel32 = _load_library("kernel32")
         self._winmm = _load_library("winmm")
@@ -137,6 +139,10 @@ class WindowsDesktop:
         self._user32.GetWindowThreadProcessId.restype = ctypes.c_uint32
         self._user32.GetClientRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(ScreenRect)]
         self._user32.ClientToScreen.argtypes = [ctypes.c_void_p, ctypes.POINTER(ScreenPoint)]
+        self._user32.WindowFromPoint.argtypes = [ScreenPoint]
+        self._user32.WindowFromPoint.restype = ctypes.c_void_p
+        self._user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        self._user32.GetAncestor.restype = ctypes.c_void_p
         self._user32.GetCursorPos.argtypes = [ctypes.POINTER(ScreenPoint)]
         self._user32.GetSystemMetrics.argtypes = [ctypes.c_int]
         self._user32.GetSystemMetrics.restype = ctypes.c_int
@@ -159,7 +165,7 @@ class WindowsDesktop:
         self._kernel32.CloseHandle.restype = ctypes.c_int
 
     def __enter__(self) -> WindowsDesktop:
-        self._user32.SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)
+        self._previous_scaling = self._user32.SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)
         self._winmm.timeBeginPeriod(TIMER_RESOLUTION_MILLISECONDS)
         return self
 
@@ -170,6 +176,7 @@ class WindowsDesktop:
         traceback: TracebackType | None,
     ) -> None:
         self._winmm.timeEndPeriod(TIMER_RESOLUTION_MILLISECONDS)
+        self._user32.SetThreadDpiAwarenessContext(self._previous_scaling)
 
     def send_inputs(self, inputs: Sequence[ScanCodeInput]) -> None:
         self._send([build_native_input(key_input) for key_input in inputs])
@@ -186,19 +193,38 @@ class WindowsDesktop:
                 "run this program as administrator too."
             )
 
-    def click_window(self, spot: WindowSpot) -> None:
+    def click_window(self, spot: WindowSpot) -> bool:
         origin, width, height = self._foreground_client_area()
         previous = self._cursor_position()
         target = ScreenPoint(
             origin.x + round(spot[0] * width),
             origin.y + round(spot[1] * height),
         )
+        if not self._is_roblox_at(target):
+            return False
         self._move_mouse(target)
-        time.sleep(CLICK_GAP_SECONDS)
-        self._send_mouse(MOUSEEVENTF_LEFTDOWN)
-        time.sleep(CLICK_GAP_SECONDS)
-        self._send_mouse(MOUSEEVENTF_LEFTUP)
-        self._move_mouse(previous)
+        try:
+            time.sleep(CLICK_GAP_SECONDS)
+            if not self._is_roblox_at(target):
+                return False
+            self._send_mouse(MOUSEEVENTF_LEFTDOWN)
+            try:
+                time.sleep(CLICK_GAP_SECONDS)
+            finally:
+                self._send_mouse(MOUSEEVENTF_LEFTUP)
+            time.sleep(CLICK_GAP_SECONDS)
+        finally:
+            self._move_mouse(previous)
+        return True
+
+    def _is_roblox_at(self, point: ScreenPoint) -> bool:
+        if self._foreground_process_name() not in ROBLOX_PROCESS_NAMES:
+            return False
+        window = self._user32.GetAncestor(
+            self._user32.WindowFromPoint(point),
+            TOP_LEVEL_ANCESTOR,
+        )
+        return bool(window == self._user32.GetForegroundWindow())
 
     def pointed_window_spot(self) -> WindowSpot | None:
         origin, width, height = self._foreground_client_area()

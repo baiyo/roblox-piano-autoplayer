@@ -8,7 +8,7 @@ from enum import Enum
 from roblox_piano.playback.interfaces import KeySender, PianoButton, PianoButtons
 
 FULL_LOUDNESS = 112
-VOLUME_STEP_PERCENT = 10
+VOLUME_STEP_PERCENT = 20
 LOWEST_VOLUME_PERCENT = 20
 FULL_VOLUME_PERCENT = 100
 TRANSPOSE_LIMIT = 12
@@ -50,6 +50,7 @@ class PianoPanel:
         self._state = state
         self._mode = mode
         self._velocity: int | None = None
+        self.is_blocked = False
 
     def shift_transposition(self, semitones: int) -> int:
         self._state.shift_transposition(semitones)
@@ -58,21 +59,25 @@ class PianoPanel:
     def apply_transposition(self) -> None:
         while self._state.transposition != self._state.wanted_transposition:
             is_up = self._state.transposition < self._state.wanted_transposition
-            self._buttons.press(
-                PianoButton.TRANSPOSE_UP if is_up else PianoButton.TRANSPOSE_DOWN
-            )
+            if not self._press(PianoButton.TRANSPOSE_UP if is_up else PianoButton.TRANSPOSE_DOWN):
+                return
             self._state.transposition += 1 if is_up else -1
 
     def prepare_loudness(self, loudness: int, available_seconds: float) -> None:
-        if self._mode is not LoudnessMode.VOLUME:
-            return
-        target = volume_for(loudness)
+        uses_volume = self._mode is LoudnessMode.VOLUME
+        target = volume_for(loudness) if uses_volume else FULL_VOLUME_PERCENT
         remaining = available_seconds
         while self._state.volume_percent != target and remaining >= BUTTON_PRESS_SECONDS:
             is_up = self._state.volume_percent < target
-            self._buttons.press(PianoButton.VOLUME_UP if is_up else PianoButton.VOLUME_DOWN)
+            if not self._press(PianoButton.VOLUME_UP if is_up else PianoButton.VOLUME_DOWN):
+                return
             self._state.volume_percent += VOLUME_STEP_PERCENT if is_up else -VOLUME_STEP_PERCENT
             remaining -= BUTTON_PRESS_SECONDS
+
+    def _press(self, button: PianoButton) -> bool:
+        was_pressed = self._buttons.press(button)
+        self.is_blocked = not was_pressed
+        return was_pressed
 
     def strike_with(self, loudness: int) -> None:
         if self._mode is LoudnessMode.VELOCITY and loudness != self._velocity:

@@ -8,11 +8,21 @@ import pytest
 
 from roblox_piano.recognition.geometry import Box
 from roblox_piano.recognition.glyph_classifier import GlyphMatch
-from roblox_piano.recognition.notation import Event, NoteHead, StemDirection, Tuplet
+from roblox_piano.recognition.notation import (
+    Barline,
+    Event,
+    NoteHead,
+    StemDirection,
+    SystemNotation,
+    Tuplet,
+)
+from roblox_piano.recognition.octave_shift_finder import OctaveShiftFinder
 from roblox_piano.recognition.page_shapes import PageShapes, Segment, Shape
 from roblox_piano.recognition.rhythm import MeasureTimer
+from roblox_piano.recognition.signature_finder import SignatureFinder
 from roblox_piano.recognition.staves import Staff, System
-from roblox_piano.recognition.symbol_finder import Glyph, SymbolFinder, SystemLimits
+from roblox_piano.recognition.system_shapes import Glyph, SystemLimits, SystemShapes
+from roblox_piano.recognition.tie_finder import TieFinder
 
 EIGHTH = Fraction(1, 2)
 SIXTEENTH = Fraction(1, 4)
@@ -27,9 +37,11 @@ def make_event(
     duration: Fraction,
     staff: int = 0,
     beams: frozenset[int] = frozenset(),
+    stem: StemDirection = StemDirection.UP,
+    position: int = 0,
 ) -> Event:
-    head = NoteHead(Box(x, 0.0, x + 1.0, 1.0), staff, 0, duration, False)
-    return Event(x, staff, duration, (head,), StemDirection.UP, beams)
+    head = NoteHead(Box(x, 0.0, x + 1.0, 1.0), staff, position, duration, False)
+    return Event(x, staff, duration, (head,), stem, beams)
 
 
 def make_shape(box: Box, character: str | None = None) -> Shape:
@@ -37,9 +49,9 @@ def make_shape(box: Box, character: str | None = None) -> Shape:
     return Shape((corners,), box, False, character)
 
 
-def make_finder(shapes: list[Shape], segments: list[Segment] | None = None) -> SymbolFinder:
+def make_page(shapes: list[Shape], segments: list[Segment] | None = None) -> SystemShapes:
     page = PageShapes(tuple(shapes), tuple(segments or []), 600.0, 800.0)
-    return SymbolFinder(page, System((TREBLE, BASS)), SystemLimits(60.0, 220.0, 20.0, 260.0))
+    return SystemShapes(page, System((TREBLE, BASS)), SystemLimits(60.0, 220.0, 20.0, 260.0))
 
 
 def test_digit_over_part_of_a_beam_shortens_only_its_own_notes() -> None:
@@ -103,7 +115,7 @@ def test_octave_line_between_staves_follows_its_hook(
         Segment((240.0, line_y), (240.0, hook_end), 0.4),
     ]
 
-    shifts = make_finder([digit], segments)._find_octave_shifts([(digit.box, 8)])
+    shifts = OctaveShiftFinder(make_page([digit], segments)).find([(digit.box, 8)])
 
     assert [(shift.staff, shift.semitones) for shift in shifts] == [
         (expected_staff, expected_semitones)
@@ -114,7 +126,7 @@ def test_five_without_a_one_is_not_two_octaves() -> None:
     digit = make_shape(Box(200.0, 85.0, 206.0, 93.0), "5")
     line = Segment((208.0, 89.0), (240.0, 89.0), 0.4)
 
-    assert make_finder([digit], [line])._find_octave_shifts([(digit.box, 5)]) == []
+    assert OctaveShiftFinder(make_page([digit], [line])).find([(digit.box, 5)]) == []
 
 
 @pytest.mark.parametrize(("has_one", "expected_octave"), [(True, 0), (False, 1)])
@@ -124,7 +136,88 @@ def test_measure_number_eighteen_does_not_raise_the_clef(
 ) -> None:
     eight = make_shape(Box(57.0, 86.0, 61.0, 91.5))
     one = make_shape(Box(53.0, 86.0, 56.5, 91.5))
-    finder = make_finder([eight, one] if has_one else [eight])
-    finder._glyphs = [Glyph(eight, GlyphMatch("timeSig8", 1.0, 1.0, 0.0))]
+    page = make_page([eight, one] if has_one else [eight])
+    page.glyphs = [Glyph(eight, GlyphMatch("timeSig8", 1.0, 1.0, 0.0))]
 
-    assert finder._clef_octave(CLEF_BOX) == expected_octave
+    assert SignatureFinder(page)._clef_octave(CLEF_BOX) == expected_octave
+
+
+def test_octave_line_stops_before_a_ledger_line_at_another_height() -> None:
+    digit = make_shape(Box(200.0, 85.0, 206.0, 93.0), "8")
+    segments = [
+        Segment((208.0, 87.0), (240.0, 87.0), 0.4),
+        Segment((240.0, 87.0), (240.0, 92.0), 0.4),
+        Segment((239.0, 95.0), (249.0, 95.0), 0.4),
+    ]
+
+    shifts = OctaveShiftFinder(make_page([digit], segments)).find([(digit.box, 8)])
+
+    assert [(shift.x1, shift.semitones) for shift in shifts] == [(240.0, 12)]
+
+
+def test_notes_in_one_bracket_follow_each_other_despite_a_close_column() -> None:
+    lead = Event(0.0, 0, EIGHTH, ())
+    run = [make_event(x, SIXTEENTH, beams=frozenset({0})) for x in (4.0, 6.0)]
+    last = make_event(8.4, Fraction(3, 2))
+    lower_rest = Event(0.0, 1, Fraction(3, 4), ())
+    lower = make_event(7.6, Fraction(3, 4), 1)
+    events = [lead, *run, last, lower_rest, lower]
+    timer = MeasureTimer(events, [Tuplet(0, 0.0, 9.0, 5)], Fraction(2), 1.0, False)
+
+    starts, _ = timer._place_blocks(events, timer._duration_choices(events)[0])
+
+    assert starts[id(last)] == Fraction(4, 5)
+    assert starts[id(lower)] == Fraction(3, 4)
+
+
+def test_unmarked_triplets_are_spread_between_steady_notes() -> None:
+    quick_beams = (frozenset({0}), frozenset({1}))
+    quick = [
+        make_event(x, SIXTEENTH, beams=quick_beams[index // 4], stem=StemDirection.DOWN)
+        for index, x in enumerate((0.1, 1.8, 3.4, 5.1, 6.7, 8.4, 10.0, 11.8))
+    ]
+    steady = [
+        make_event(0.0, EIGHTH, beams=frozenset({2}), position=8),
+        make_event(5.0, EIGHTH, beams=frozenset({2}), position=8),
+        make_event(9.9, EIGHTH, beams=frozenset({2}), position=8),
+        make_event(13.6, EIGHTH, position=8),
+    ]
+    rest = Event(13.7, 0, EIGHTH, ())
+    lower = [
+        make_event(0.0, EIGHTH, 1, frozenset({3})),
+        make_event(5.1, EIGHTH, 1, frozenset({3})),
+        make_event(10.0, SIXTEENTH, 1, frozenset({4})),
+        make_event(11.8, SIXTEENTH, 1, frozenset({4})),
+        make_event(13.7, EIGHTH, 1, frozenset({4})),
+    ]
+    events = [*steady, *quick, rest, *lower]
+
+    timing = MeasureTimer(events, [], Fraction(2), 1.0, False).solve()
+
+    assert [timing.starts[id(event)] for event in quick] == [
+        Fraction(0),
+        Fraction(1, 6),
+        Fraction(1, 3),
+        Fraction(1, 2),
+        Fraction(2, 3),
+        Fraction(5, 6),
+        Fraction(1),
+        Fraction(5, 4),
+    ]
+
+
+def test_ties_from_the_line_above_reach_their_own_notes() -> None:
+    heads = tuple(
+        NoteHead(Box(100.0, y - 2.5, 106.0, y + 2.5), 0, position, Fraction(4), False)
+        for position, y in ((6, 105.0), (4, 110.0))
+    )
+    tip_y = 110.0 - 0.7 * SPACE
+    outline = ((90.0, tip_y), (94.0, tip_y - 2.0), (98.0, tip_y), (94.0, tip_y - 1.2))
+    arc = Shape((outline,), Box(90.0, tip_y - 2.0, 98.0, tip_y), True, None)
+    notation = SystemNotation(2, SPACE, 50.0, 500.0)
+    notation.barlines = [Barline(500.0)]
+    notation.events = [Event(100.0, 0, Fraction(4), heads)]
+
+    TieFinder(make_page([arc])).attach(heads, notation)
+
+    assert [head.ends_tie for head in heads] == [False, True]

@@ -23,19 +23,19 @@ class ButtonMethod(Enum):
 
 
 class MouseButtons:
-    def __init__(self, click: Callable[[WindowSpot], None], spots: ButtonSpots) -> None:
+    def __init__(self, click: Callable[[WindowSpot], bool], spots: ButtonSpots) -> None:
         self._click = click
         self._spots = spots
 
-    def press(self, button: PianoButton) -> None:
-        self._click(self._spots[button])
+    def press(self, button: PianoButton) -> bool:
+        return self._click(self._spots[button])
 
 
 class ArrowKeyButtons:
     def __init__(self, send_inputs: Callable[[Sequence[ScanCodeInput]], None]) -> None:
         self._send_inputs = send_inputs
 
-    def press(self, button: PianoButton) -> None:
+    def press(self, button: PianoButton) -> bool:
         code = ARROW_SCAN_CODES[button]
         self._send_inputs(
             [
@@ -43,3 +43,4 @@ class ArrowKeyButtons:
                 ScanCodeInput(code, is_down=False, is_extended=True),
             ]
         )
+        return True

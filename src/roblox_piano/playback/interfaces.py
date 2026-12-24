@@ -44,7 +44,7 @@ class KeySender(Protocol):
 
 
 class PianoButtons(Protocol):
-    def press(self, button: PianoButton) -> None: ...
+    def press(self, button: PianoButton) -> bool: ...
 
 
 class PlayerControls(Protocol):

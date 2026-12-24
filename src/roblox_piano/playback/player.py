@@ -47,6 +47,7 @@ class Player:
         self._next_event = 0
         self._position = 0.0
         self._origin = 0.0
+        self._has_reported_block = False
 
     @property
     def position_seconds(self) -> float:
@@ -55,14 +56,19 @@ class Player:
         return self._position
 
     def run(self) -> None:
-        self._report("Ready. Click the Roblox piano, then press F6 to play.")
-        self._report("F6 play/pause, F7 start again, F8 close, Page Up/Down transpose")
+        self._report(
+            "Ready. Click the Roblox piano, then press F6 to play or pause.\n"
+            "F7 start again, F8 close, Page Up/Down transpose"
+        )
         try:
             while self._handle_command(self._controls.poll_command()):
                 if self._state is PlayerState.PLAYING:
                     self._advance()
+                self._report_blocked_buttons()
                 self._clock.sleep(self._seconds_until_next_step())
         finally:
+            self._position = self.position_seconds
+            self._state = PlayerState.PAUSED
             self._sender.release_all()
 
     def _handle_command(self, command: PlayerRequest | None) -> bool:
@@ -84,7 +90,16 @@ class Player:
         return True
 
     def _shift_transposition(self, semitones: int) -> None:
+        if not self._controls.is_target_focused():
+            return
         self._report(f"Transpose: {self._panel.shift_transposition(semitones):+d}")
+
+    def _report_blocked_buttons(self) -> None:
+        if self._panel.is_blocked and not self._has_reported_block:
+            self._report(
+                "The piano's buttons could not be clicked. Move other windows off the piano."
+            )
+        self._has_reported_block = self._panel.is_blocked
 
     def _seek(self, seconds: float) -> None:
         self._sender.release_all()

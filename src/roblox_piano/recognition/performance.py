@@ -26,6 +26,7 @@ TRILL_SECONDS_PER_NOTE = 0.085
 TRILL_STEPS = (Fraction(1, 2), Fraction(1, 4), Fraction(1, 8), Fraction(1, 16))
 BEAT_RESOLUTION = 960
 PEDAL_CARRY_REACH = Fraction(1)
+LARGEST_TIE_GAP = Fraction(1, 2)
 WHOLE_MEASURE_KINDS = frozenset({MarkKind.SWING, MarkKind.STRAIGHT})
 TEMPO_KINDS = frozenset(
     {
@@ -99,7 +100,7 @@ def _add_measure(
         head = placed.head
         tied = _tied_predecessor(head, start, sounding) if head.ends_tie else None
         if tied is not None:
-            tied.duration += placed.duration
+            tied.duration = start + placed.duration - tied.start
             tied.awaits_tie = head.starts_tie
             tied.is_slurred = head.is_slurred
             continue
@@ -294,15 +295,15 @@ def _tied_predecessor(
     start: Fraction,
     sounding: Sequence[SoundingNote],
 ) -> SoundingNote | None:
-    for note in reversed(sounding):
-        if (
-            note.awaits_tie
-            and note.head.staff == head.staff
-            and note.head.position == head.position
-            and note.start + note.duration == start
-        ):
-            return note
-    return None
+    waiting = [
+        note
+        for note in reversed(sounding)
+        if note.awaits_tie
+        and note.head.staff == head.staff
+        and note.head.position == head.position
+        and start - LARGEST_TIE_GAP <= note.end <= start
+    ]
+    return max(waiting, key=lambda note: note.end, default=None)
 
 
 def _playing_order(measures: Sequence[Measure]) -> list[int]:

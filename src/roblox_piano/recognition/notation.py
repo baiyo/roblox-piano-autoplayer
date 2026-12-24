@@ -64,6 +64,12 @@ class Event:
     is_grace: bool = False
     fills_measure: bool = False
 
+    @property
+    def stem_x(self) -> float:
+        if self.stem is StemDirection.UP and self.heads:
+            return self.x + self.heads[0].box.width
+        return self.x
+
 
 @dataclass(frozen=True)
 class Clef:

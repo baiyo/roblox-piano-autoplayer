@@ -75,11 +75,15 @@ class RecordingSender:
 
 
 class RecordingButtons:
-    def __init__(self) -> None:
+    def __init__(self, is_blocked: bool = False) -> None:
         self.pressed: list[PianoButton] = []
+        self._is_blocked = is_blocked
 
-    def press(self, button: PianoButton) -> None:
+    def press(self, button: PianoButton) -> bool:
+        if self._is_blocked:
+            return False
         self.pressed.append(button)
+        return True
 
 
 def run_player(
@@ -227,13 +231,13 @@ def test_volume_catches_up_only_as_fast_as_there_is_time() -> None:
     buttons = RecordingButtons()
     state = PianoState()
     panel = PianoPanel(RecordingSender(FakeClock()), buttons, state, LoudnessMode.VOLUME)
-    panel.prepare_loudness(56, 0.07)
+    panel.prepare_loudness(49, 0.07)
     assert buttons.pressed == [PianoButton.VOLUME_DOWN] * 2
-    assert state.volume_percent == 80
-    panel.prepare_loudness(56, 1.0)
-    assert state.volume_percent == 50
+    assert state.volume_percent == 60
+    panel.prepare_loudness(49, 1.0)
+    assert state.volume_percent == 40
     panel.prepare_loudness(112, 1.0)
-    assert buttons.pressed[-5:] == [PianoButton.VOLUME_UP] * 5
+    assert buttons.pressed[3:] == [PianoButton.VOLUME_UP] * 3
 
 
 def test_velocity_never_borrows_a_held_note_key() -> None:
@@ -245,3 +249,59 @@ def test_velocity_never_borrows_a_held_note_key() -> None:
         sender.set_velocity(loudness)
     assert sent
     assert all(item.scan_code != T_KEY for item in sent)
+
+
+def test_blocked_buttons_are_reported_once_and_do_not_change_the_state() -> None:
+    buttons = RecordingButtons(is_blocked=True)
+    sender, messages = run_player(
+        [
+            (0, PlayerCommand.TRANSPOSE_UP),
+            (1, PlayerCommand.TOGGLE_PAUSE),
+            (5, PlayerCommand.QUIT),
+        ],
+        buttons=buttons,
+    )
+    assert len(sender.presses) == 2
+    assert sum("could not be clicked" in message for message in messages) == 1
+
+
+def test_transpose_hotkeys_are_ignored_outside_roblox() -> None:
+    buttons = RecordingButtons()
+    run_player(
+        [
+            (0, PlayerCommand.TRANSPOSE_UP),
+            (2, PlayerCommand.TOGGLE_PAUSE),
+            (5, PlayerCommand.QUIT),
+        ],
+        unfocused=(0, 1),
+        buttons=buttons,
+    )
+    assert not buttons.pressed
+
+
+def test_position_stands_still_after_quitting() -> None:
+    clock = FakeClock()
+    sender = RecordingSender(clock)
+    commands: list[tuple[float, PlayerRequest]] = [
+        (0, PlayerCommand.TOGGLE_PAUSE),
+        (0.5, PlayerCommand.QUIT),
+    ]
+    score = Score("Test", (Note(0, 60, 9),), (TempoChange(0, 60),))
+    panel = PianoPanel(sender, RecordingButtons(), PianoState(), LoudnessMode.OFF)
+    controls = ScriptedControls(clock, commands)
+    player = Player(
+        build_schedule(score, KEY_MAP), sender, panel, controls, clock, lambda _: None
+    )
+    player.run()
+    clock.sleep(5)
+    assert player.position_seconds == pytest.approx(0.5, abs=0.02)
+
+
+@pytest.mark.parametrize("mode", [LoudnessMode.OFF, LoudnessMode.VELOCITY])
+def test_other_loudness_modes_restore_a_lowered_volume(mode: LoudnessMode) -> None:
+    buttons = RecordingButtons()
+    state = PianoState(volume_percent=40)
+    panel = PianoPanel(RecordingSender(FakeClock()), buttons, state, mode)
+    panel.prepare_loudness(33, 1.0)
+    assert buttons.pressed == [PianoButton.VOLUME_UP] * 3
+    assert state.volume_percent == 100

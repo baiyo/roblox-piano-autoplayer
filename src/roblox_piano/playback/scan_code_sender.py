@@ -34,7 +34,7 @@ MODIFIER_SCAN_CODES: dict[Modifier, int] = {
 }
 ALT_SCAN_CODE = 0x38
 VELOCITY_KEYS = "1234567890qwertyuiopasdfghjklzxc"
-LOUDEST = 127
+LOUDNESS_LEVELS = 128
 PRESS_ORDER: tuple[Modifier | None, ...] = (None, Modifier.SHIFT, Modifier.CTRL)
 
 
@@ -72,7 +72,7 @@ class ScanCodeSender:
         self._set_keys(sorted(self._held_codes), is_down=False)
 
     def set_velocity(self, loudness: int) -> None:
-        wanted = loudness * (len(VELOCITY_KEYS) - 1) // LOUDEST
+        wanted = loudness * len(VELOCITY_KEYS) // LOUDNESS_LEVELS
         free_levels = [
             level
             for level, key in enumerate(VELOCITY_KEYS)

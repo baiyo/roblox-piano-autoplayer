@@ -1,5 +1,6 @@
 {
-  "window_size": "420x820",
+  "window_width": 420,
+  "window_height": 820,
   "background": "#141414",
   "surface": "#1f1f1f",
   "selected": "#2f2f2f",

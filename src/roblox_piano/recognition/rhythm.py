@@ -12,6 +12,7 @@ from roblox_piano.recognition.notation import Event, StemDirection, Tuplet
 
 COLUMN_WIDTH = 0.9
 SHARED_COLUMN_WIDTH = 1.8
+DISPLACED_COLUMN_WIDTH = 1.4
 LARGEST_VOICE_SEARCH = 6
 
 Durations = Mapping[int, Fraction]
@@ -94,7 +95,7 @@ class MeasureTimer:
                     length = blocks[2]
                     durations.update({event_id: length for event_id in full_rests})
                 else:
-                    guess = self._follow_steady_voice(by_staff, length, starts)
+                    guess = self._follow_steady_voice(by_staff, length, starts, durations)
                     if guess is not None:
                         starts.update(guess[0])
                         durations.update(guess[1])
@@ -103,6 +104,11 @@ class MeasureTimer:
             if blocks is not None and blocks[2] == length and self._keeps_written(blocks[1]):
                 starts.update(blocks[0])
                 durations.update(blocks[1])
+            else:
+                guess = self._follow_steady_voice(by_staff, length, starts, durations)
+                if guess is not None:
+                    starts.update(guess[0])
+                    durations.update(guess[1])
         if length != self._meter and not self._may_be_short:
             warnings.append(
                 f"lasts {float(length):g} beats but the time signature allows {float(self._meter):g}"
@@ -304,6 +310,7 @@ class MeasureTimer:
         by_staff: Mapping[int, Sequence[Event]],
         length: Fraction,
         fallback: Starts,
+        fallback_durations: Durations,
     ) -> tuple[Starts, dict[int, Fraction]] | None:
         guides: list[list[tuple[float, Fraction]]] = []
         for events in by_staff.values():
@@ -314,16 +321,24 @@ class MeasureTimer:
             event for members in by_staff.values() for event in members if not event.fills_measure
         ]
         durations = self._duration_choices(events)[0]
-        best_score = _steadiness(events, fallback, durations)
+        best_score = self._timing_score(events, fallback, fallback_durations)
+        best_durations = durations
         starts: Starts | None = None
         for guide in guides:
-            timed = {id(event): self._time_at(event.x, guide, length) for event in events}
-            score = _steadiness(events, timed, durations)
+            timed = {
+                id(event): self._time_at(self._true_x(event, events, guide), guide, length)
+                for event in events
+            }
+            spread = dict(durations)
+            self._spread_hidden_triplets(events, timed, spread, guide)
+            score = self._timing_score(events, timed, spread)
             if score > best_score:
                 best_score = score
                 starts = timed
+                best_durations = spread
         if starts is None:
             return None
+        durations = best_durations
         for event in events:
             start = starts[id(event)]
             limit = length - start
@@ -339,6 +354,79 @@ class MeasureTimer:
                 durations[id(event)] = limit
             durations[id(event)] = min(durations[id(event)], limit)
         return starts, durations
+
+    def _timing_score(
+        self,
+        events: Sequence[Event],
+        starts: Starts,
+        durations: Durations,
+    ) -> tuple[int, int]:
+        anchors = [(event.x, starts[id(event)]) for event in events]
+        return (
+            _steadiness(events, starts, durations),
+            -self._misalignment(events, starts, anchors),
+        )
+
+    def _true_x(
+        self,
+        event: Event,
+        events: Sequence[Event],
+        guide: Sequence[tuple[float, Fraction]],
+    ) -> float:
+        if self._is_on_guide(event, guide):
+            return event.x
+        beside = [
+            other.x
+            for other in events
+            if other.staff == event.staff
+            and {event.stem, other.stem} == {StemDirection.UP, StemDirection.DOWN}
+            and abs(other.x - event.x) < DISPLACED_COLUMN_WIDTH * self._space
+            and self._is_on_guide(other, guide)
+            and _heads_collide(event, other)
+        ]
+        return min(beside, key=lambda x: abs(x - event.x), default=event.x)
+
+    def _is_on_guide(self, event: Event, guide: Sequence[tuple[float, Fraction]]) -> bool:
+        return any(abs(x - event.x) < COLUMN_WIDTH * self._space for x, _ in guide)
+
+    def _spread_hidden_triplets(
+        self,
+        events: Sequence[Event],
+        starts: Starts,
+        durations: dict[int, Fraction],
+        guide: Sequence[tuple[float, Fraction]],
+    ) -> None:
+        anchored = {id(event) for event in events if self._is_on_guide(event, guide)}
+        for staff, direction in product(
+            sorted({event.staff for event in events}),
+            (StemDirection.UP, StemDirection.DOWN),
+        ):
+            voice = [
+                event
+                for event in events
+                if event.staff == staff and event.stem in (direction, StemDirection.NONE)
+            ]
+            columns = self._columns(voice, COLUMN_WIDTH)
+            for first, second, third, following in zip(
+                columns,
+                columns[1:],
+                columns[2:],
+                columns[3:],
+            ):
+                inner = [*second.events, *third.events]
+                if len(inner) != 2 or any(id(event) in anchored for event in inner):
+                    continue
+                if not {id(first.events[0]), id(following.events[0])} <= anchored:
+                    continue
+                unit = inner[0].duration
+                opening = next((event for event in first.events if event.duration == unit), None)
+                start = starts[id(first.events[0])]
+                if opening is None or starts[id(following.events[0])] - start != 2 * unit:
+                    continue
+                for index, event in enumerate((opening, *inner)):
+                    if event.duration == durations[id(event)] == unit:
+                        durations[id(event)] = unit * Fraction(2, 3)
+                        starts[id(event)] = start + index * durations[id(event)]
 
     def _complete_voices(
         self,
@@ -430,6 +518,19 @@ class MeasureTimer:
         if not placed:
             return Fraction(0)
         first = block[0]
+        within_tuplet = [
+            event
+            for event in placed
+            if event.x < first.x - COLUMN_WIDTH * self._space
+            and event.staff == first.staff
+            and any(
+                self._belongs(event, tuplet) and self._belongs(first, tuplet)
+                for tuplet in self._tuplets
+            )
+        ]
+        if within_tuplet:
+            last = max(within_tuplet, key=lambda event: event.x)
+            return starts[id(last)] + durations[id(last)]
         aligned = [event for event in placed if abs(event.x - first.x) < COLUMN_WIDTH * self._space]
         if aligned:
             closest = min(aligned, key=lambda event: (not event.heads, abs(event.x - first.x)))
@@ -609,6 +710,14 @@ class MeasureTimer:
         return bool(directions) and StemDirection.NONE not in directions | {event.stem} and (
             event.stem not in directions
         )
+
+
+def _heads_collide(event: Event, other: Event) -> bool:
+    return any(
+        abs(first.position - second.position) <= 1
+        for first in event.heads
+        for second in other.heads
+    )
 
 
 def _continues_tie(event: Event, other: Event) -> bool:

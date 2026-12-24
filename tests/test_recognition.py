@@ -26,6 +26,7 @@ from roblox_piano.recognition.pitch import StaffPitchReader
 from roblox_piano.recognition.rhythm import MeasureTimer
 from roblox_piano.recognition.vector_pdf import read_vector_pdf
 
+EIGHTH = Fraction(1, 2)
 QUARTER = Fraction(1)
 WHOLE = Fraction(4)
 TREBLE_CLEF = Clef(0.0, 0, 32, 2)
@@ -113,6 +114,25 @@ def test_tied_notes_become_one_long_note() -> None:
     score = perform("Tie", [make_measure(first), make_measure(second)], [])
 
     assert [(note.start_beat, note.duration_beats) for note in score.notes] == [(0.0, 8.0)]
+
+
+def test_tie_that_jumps_over_a_short_note_is_still_joined() -> None:
+    first = make_head(0, QUARTER)
+    first.starts_tie = True
+    second = make_head(0, WHOLE)
+    second.ends_tie = True
+    opening = Measure(
+        QUARTER + EIGHTH,
+        [
+            PlacedHead(Fraction(0), QUARTER, 43, first),
+            PlacedHead(QUARTER, EIGHTH, 55, make_head(7, EIGHTH)),
+        ],
+        [],
+    )
+
+    score = perform("Tie", [opening, make_measure(second)], [])
+
+    assert (0.0, 5.5) in [(note.start_beat, note.duration_beats) for note in score.notes]
 
 
 def test_repeated_section_plays_twice() -> None:

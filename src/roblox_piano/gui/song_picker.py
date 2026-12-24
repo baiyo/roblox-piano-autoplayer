@@ -36,6 +36,7 @@ from roblox_piano.score.model import Score
 MESSAGE_POLL_MILLISECONDS = 50
 FOLDER_POLL_MILLISECONDS = 2000
 WRAP_WIDTH = 380
+TASKBAR_AND_TITLE_HEIGHT = 100
 
 
 class SongPicker:
@@ -74,7 +75,9 @@ class SongPicker:
     def _build_window(self) -> None:
         theme = self._theme
         self._root.title("Roblox Piano")
-        self._root.geometry(theme.window_size)
+        available_height = self._root.winfo_screenheight() - TASKBAR_AND_TITLE_HEIGHT
+        height = min(theme.window_height, available_height)
+        self._root.geometry(f"{theme.window_width}x{height}+0+0")
         self._root.configure(background=theme.background, padx=16, pady=16)
         self._root.attributes("-topmost", True)
         self._root.protocol("WM_DELETE_WINDOW", self._close)
@@ -283,7 +286,8 @@ class SongPicker:
         if song != self._selected_song:
             return
         self._score = score
-        self._open_session()
+        if self._button_setup is None:
+            self._open_session()
 
     def _open_session(self) -> None:
         if self._score is None or self._selected_song is None:
