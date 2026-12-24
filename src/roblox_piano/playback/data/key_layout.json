@@ -1,0 +1,28 @@
+{
+  "sections": [
+    {
+      "first_midi_pitch": 21,
+      "modifier": "ctrl",
+      "labels": "1234567890qwert"
+    },
+    {
+      "first_midi_pitch": 36,
+      "modifier": null,
+      "labels": "1!2@34$5%6^78*9(0qQwWeErtTyYuiIoOpPasSdDfgGhHjJklLzZxcCvVbBnm"
+    },
+    {
+      "first_midi_pitch": 97,
+      "modifier": "ctrl",
+      "labels": "yuiopasdfghj"
+    }
+  ],
+  "shifted_symbols": {
+    "!": "1",
+    "@": "2",
+    "$": "4",
+    "%": "5",
+    "^": "6",
+    "*": "8",
+    "(": "9"
+  }
+}

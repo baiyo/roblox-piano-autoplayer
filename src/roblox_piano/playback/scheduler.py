@@ -1,0 +1,129 @@
+#stellovate
+
+from __future__ import annotations
+
+import random
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from enum import IntEnum
+
+from roblox_piano.playback.key_map import KeyMap, KeyStroke
+from roblox_piano.playback.tempo_map import TempoMap
+from roblox_piano.score.model import Note, Score
+
+MINIMUM_HOLD_SECONDS = 0.03
+RESTRIKE_GAP_SECONDS = 0.03
+TIME_DECIMALS = 4
+DEFAULT_HUMANISE_SECONDS = 0.012
+
+
+class KeyAction(IntEnum):
+    RELEASE = 0
+    PRESS = 1
+
+
+@dataclass(frozen=True)
+class KeyEvent:
+    time_seconds: float
+    action: KeyAction
+    stroke: KeyStroke
+    midi_pitch: int
+
+
+@dataclass(frozen=True)
+class ScheduleOptions:
+    speed: float = 1.0
+    transpose: int = 0
+    humanise_seconds: float = 0.0
+    humanise_seed: int = 0
+
+
+@dataclass(frozen=True)
+class Schedule:
+    events: tuple[KeyEvent, ...]
+    out_of_range_notes: tuple[Note, ...]
+
+    @property
+    def duration_seconds(self) -> float:
+        return self.events[-1].time_seconds if self.events else 0.0
+
+
+@dataclass(frozen=True)
+class _TimedStroke:
+    start_seconds: float
+    end_seconds: float
+    midi_pitch: int
+    stroke: KeyStroke
+
+
+def _merge_unisons(strokes: list[_TimedStroke]) -> list[_TimedStroke]:
+    longest: dict[tuple[float, int], _TimedStroke] = {}
+    for stroke in strokes:
+        identity = (stroke.start_seconds, stroke.midi_pitch)
+        existing = longest.get(identity)
+        if existing is None or stroke.end_seconds > existing.end_seconds:
+            longest[identity] = stroke
+    return sorted(longest.values(), key=lambda item: (item.start_seconds, item.midi_pitch))
+
+
+def _separate_strikes(strokes: list[_TimedStroke]) -> list[_TimedStroke]:
+    separated: list[_TimedStroke] = []
+    for stroke in _merge_unisons(strokes):
+        start = stroke.start_seconds
+        if separated:
+            previous = separated[-1]
+            earliest_start = previous.start_seconds + MINIMUM_HOLD_SECONDS + RESTRIKE_GAP_SECONDS
+            start = max(start, earliest_start)
+            latest_release = start - RESTRIKE_GAP_SECONDS
+            separated[-1] = replace(
+                previous,
+                end_seconds=min(previous.end_seconds, latest_release),
+            )
+        end = max(stroke.end_seconds, start + MINIMUM_HOLD_SECONDS)
+        separated.append(replace(stroke, start_seconds=start, end_seconds=end))
+    return separated
+
+
+def build_schedule(
+    score: Score,
+    key_map: KeyMap,
+    options: ScheduleOptions = ScheduleOptions(),
+) -> Schedule:
+    tempo_map = TempoMap(score.tempo_changes)
+    jitter_source = random.Random(options.humanise_seed)
+    jitter_by_beat: dict[float, float] = {}
+    strokes_by_key: defaultdict[str, list[_TimedStroke]] = defaultdict(list)
+    out_of_range_notes: list[Note] = []
+
+    for note in sorted(score.notes):
+        midi_pitch = note.midi_pitch + options.transpose
+        stroke = key_map.get(midi_pitch)
+        if stroke is None:
+            out_of_range_notes.append(note)
+            continue
+        if note.start_beat not in jitter_by_beat:
+            jitter_by_beat[note.start_beat] = jitter_source.uniform(
+                -options.humanise_seconds,
+                options.humanise_seconds,
+            )
+        jitter = jitter_by_beat[note.start_beat]
+        start = tempo_map.seconds_at(note.start_beat) / options.speed
+        end = tempo_map.seconds_at(note.start_beat + note.duration_beats) / options.speed
+        strokes_by_key[stroke.physical_key].append(
+            _TimedStroke(
+                start_seconds=round(max(0.0, start + jitter), TIME_DECIMALS),
+                end_seconds=end,
+                midi_pitch=midi_pitch,
+                stroke=stroke,
+            )
+        )
+
+    events: list[KeyEvent] = []
+    for strokes in strokes_by_key.values():
+        for timed in _separate_strikes(strokes):
+            press_time = round(timed.start_seconds, TIME_DECIMALS)
+            release_time = round(timed.end_seconds, TIME_DECIMALS)
+            events.append(KeyEvent(press_time, KeyAction.PRESS, timed.stroke, timed.midi_pitch))
+            events.append(KeyEvent(release_time, KeyAction.RELEASE, timed.stroke, timed.midi_pitch))
+    events.sort(key=lambda event: (event.time_seconds, event.action, event.midi_pitch))
+    return Schedule(tuple(events), tuple(out_of_range_notes))

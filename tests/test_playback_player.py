@@ -1,0 +1,175 @@
+#stellovate
+
+from __future__ import annotations
+
+import ctypes
+import sys
+from collections.abc import Sequence
+
+import pytest
+
+from roblox_piano.playback.interfaces import PlayerCommand
+from roblox_piano.playback.key_map import KeyStroke, load_key_map
+from roblox_piano.playback.player import Player
+from roblox_piano.playback.scan_code_sender import ScanCodeInput, ScanCodeSender
+from roblox_piano.playback.scheduler import build_schedule
+from roblox_piano.playback.windows_desktop import NativeInput, WindowsDesktop, build_native_input
+from roblox_piano.score.model import Note, Score, TempoChange
+
+KEY_MAP = load_key_map()
+SHIFT = 0x2A
+T_KEY = 0x14
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.time = 0.0
+
+    def now(self) -> float:
+        return self.time
+
+    def sleep(self, seconds: float) -> None:
+        self.time += max(seconds, 0.0001)
+
+
+class ScriptedControls:
+    def __init__(
+        self,
+        clock: FakeClock,
+        commands: list[tuple[float, PlayerCommand]],
+        unfocused: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        self._clock = clock
+        self._commands = commands
+        self._unfocused = unfocused
+
+    def poll_command(self) -> PlayerCommand | None:
+        if self._commands and self._clock.time >= self._commands[0][0]:
+            return self._commands.pop(0)[1]
+        return None
+
+    def is_target_focused(self) -> bool:
+        return not self._unfocused[0] <= self._clock.time < self._unfocused[1]
+
+
+class RecordingSender:
+    def __init__(self, clock: FakeClock) -> None:
+        self._clock = clock
+        self.presses: list[tuple[float, list[str]]] = []
+        self.held: set[str] = set()
+
+    def press(self, strokes: Sequence[KeyStroke]) -> None:
+        self.presses.append((round(self._clock.time, 2), [stroke.label for stroke in strokes]))
+        self.held.update(stroke.physical_key for stroke in strokes)
+
+    def release(self, strokes: Sequence[KeyStroke]) -> None:
+        self.held.difference_update(stroke.physical_key for stroke in strokes)
+
+    def release_all(self) -> None:
+        self.held.clear()
+
+
+def run_player(
+    commands: list[tuple[float, PlayerCommand]],
+    unfocused: tuple[float, float] = (0.0, 0.0),
+) -> tuple[RecordingSender, list[str]]:
+    score = Score("Test", (Note(0, 60, 1), Note(0, 64, 1), Note(1, 62, 1)), (TempoChange(0, 60),))
+    clock = FakeClock()
+    sender = RecordingSender(clock)
+    messages: list[str] = []
+    controls = ScriptedControls(clock, commands, unfocused)
+    Player(build_schedule(score, KEY_MAP), sender, controls, clock, messages.append).run()
+    return sender, messages
+
+
+def test_waits_for_play_then_keeps_time() -> None:
+    sender, _ = run_player([(1, PlayerCommand.TOGGLE_PAUSE), (5, PlayerCommand.QUIT)])
+    assert sender.presses == [(1.0, ["t", "u"]), (2.0, ["y"])]
+    assert not sender.held
+
+
+def test_pause_keeps_the_position() -> None:
+    sender, _ = run_player(
+        [
+            (0, PlayerCommand.TOGGLE_PAUSE),
+            (0.5, PlayerCommand.TOGGLE_PAUSE),
+            (3, PlayerCommand.TOGGLE_PAUSE),
+            (6, PlayerCommand.QUIT),
+        ]
+    )
+    assert [time for time, _ in sender.presses] == pytest.approx([0, 3.5], abs=0.02)
+
+
+def test_stop_goes_back_to_the_start() -> None:
+    sender, _ = run_player(
+        [
+            (0, PlayerCommand.TOGGLE_PAUSE),
+            (0.5, PlayerCommand.STOP),
+            (1, PlayerCommand.TOGGLE_PAUSE),
+            (1.5, PlayerCommand.QUIT),
+        ]
+    )
+    assert [labels for _, labels in sender.presses] == [["t", "u"], ["t", "u"]]
+    assert not sender.held
+
+
+def test_losing_focus_pauses_and_sends_nothing() -> None:
+    sender, messages = run_player(
+        [(0, PlayerCommand.TOGGLE_PAUSE), (4, PlayerCommand.QUIT)],
+        unfocused=(0.5, 9),
+    )
+    assert len(sender.presses) == 1
+    assert any("lost focus" in message for message in messages)
+
+
+def test_play_is_refused_when_roblox_is_not_focused() -> None:
+    sender, messages = run_player(
+        [(0, PlayerCommand.TOGGLE_PAUSE), (4, PlayerCommand.QUIT)],
+        unfocused=(0, 9),
+    )
+    assert not sender.presses
+    assert any("not the active window" in message for message in messages)
+
+
+def test_modifier_wraps_only_its_own_keys() -> None:
+    sent: list[ScanCodeInput] = []
+    sender = ScanCodeSender(sent.extend, lambda _: None, 0.01)
+    sender.press([KEY_MAP[61], KEY_MAP[64]])
+    assert sent == [
+        ScanCodeInput(0x16, True),
+        ScanCodeInput(SHIFT, True),
+        ScanCodeInput(T_KEY, True),
+        ScanCodeInput(SHIFT, False),
+    ]
+    sent.clear()
+    sender.release_all()
+    assert sent == [ScanCodeInput(T_KEY, False), ScanCodeInput(0x16, False)]
+    sent.clear()
+    sender.release([KEY_MAP[61]])
+    assert not sent
+
+
+def test_modifier_is_released_when_interrupted() -> None:
+    sent: list[ScanCodeInput] = []
+
+    def interrupt(_: float) -> None:
+        raise KeyboardInterrupt
+
+    sender = ScanCodeSender(sent.extend, interrupt, 0.01)
+    with pytest.raises(KeyboardInterrupt):
+        sender.press([KEY_MAP[61]])
+    assert sent == [ScanCodeInput(SHIFT, True), ScanCodeInput(SHIFT, False)]
+
+
+def test_native_input_layout() -> None:
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert ctypes.sizeof(NativeInput) == 40
+    native = build_native_input(ScanCodeInput(T_KEY, False))
+    keyboard = native.payload.keyboard
+    assert (native.kind, keyboard.scan_code, keyboard.flags) == (1, T_KEY, 0x000A)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="covers the message on other systems")
+def test_other_systems_get_a_clear_message() -> None:
+    with pytest.raises(OSError, match="needs Windows"):
+        WindowsDesktop(allow_any_window=False)
