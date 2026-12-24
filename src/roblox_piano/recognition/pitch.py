@@ -14,7 +14,6 @@ ATTACHED_GAP = 0.5
 
 class StaffPitchReader:
     def __init__(self, staff: int) -> None:
-        self._staff = staff
         self._clef = Clef(0.0, staff, 32, 2)
         self._key: dict[int, int] = {}
         self._measure_alterations: dict[int, int] = {}

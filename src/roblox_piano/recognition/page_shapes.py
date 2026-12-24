@@ -24,7 +24,6 @@ PATH_TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 MATRIX = re.compile(r"matrix\(([^)]*)\)")
 JOIN_TOLERANCE = 0.01
 LIGHT_FILL = 0.6
-STRAIGHTNESS = 0.02
 
 
 @dataclass(frozen=True)

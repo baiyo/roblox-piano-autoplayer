@@ -45,10 +45,6 @@ class Event:
     is_grace: bool = False
     fills_measure: bool = False
 
-    @property
-    def is_rest(self) -> bool:
-        return not self.heads
-
 
 @dataclass(frozen=True)
 class Clef:

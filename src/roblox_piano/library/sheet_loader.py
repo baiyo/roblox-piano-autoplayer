@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Lock
 
 from roblox_piano.recognition.errors import UnsupportedSheetError
 from roblox_piano.recognition.scanned_pdf import ScannedPdfError, read_scanned_pdf
@@ -13,6 +14,7 @@ from roblox_piano.score.storage import ScoreFormatError, load_score
 
 MUSICXML_SUFFIXES = frozenset({".musicxml", ".mxl", ".xml"})
 SHEET_SUFFIXES = MUSICXML_SUFFIXES | {".pdf", ".json"}
+PYMUPDF_LOCK = Lock()
 
 
 class SheetError(Exception):
@@ -21,7 +23,8 @@ class SheetError(Exception):
 
 def _read_pdf(path: Path) -> Score:
     try:
-        return read_vector_pdf(path)
+        with PYMUPDF_LOCK:
+            return read_vector_pdf(path)
     except UnsupportedSheetError:
         return read_scanned_pdf(path)
 
