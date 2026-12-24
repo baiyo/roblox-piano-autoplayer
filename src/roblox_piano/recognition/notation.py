@@ -20,6 +20,19 @@ class MarkKind(Enum):
     SLOW_DOWN = "slow down"
     SPEED_UP = "speed up"
     RESTORE = "restore"
+    DYNAMIC = "dynamic"
+    STRONG_ACCENT = "strong accent"
+    LOUDER = "louder"
+    SOFTER = "softer"
+    LOUDNESS_CHANGE_END = "loudness change end"
+    LOUDER_TEXT = "louder text"
+    SOFTER_TEXT = "softer text"
+    HOLD = "hold"
+    PEDAL_DOWN = "pedal down"
+    PEDAL_UP = "pedal up"
+    PEDAL_CONTINUES = "pedal continues"
+    SWING = "swing"
+    STRAIGHT = "straight"
 
 
 @dataclass(eq=False)
@@ -32,6 +45,12 @@ class NoteHead:
     accidental: int | None = None
     starts_tie: bool = False
     ends_tie: bool = False
+    is_slurred: bool = False
+    is_staccato: bool = False
+    is_accented: bool = False
+    has_trill: bool = False
+    trill_semitones: int = 0
+    arpeggio: int | None = None
 
 
 @dataclass(eq=False)
@@ -78,6 +97,14 @@ class Tuplet:
     x1: float
     count: int
     beam: int | None = None
+    members: frozenset[Event] = frozenset()
+
+
+@dataclass(frozen=True)
+class Tremolo:
+    first: Event
+    second: Event
+    unit: Fraction
 
 
 @dataclass(frozen=True)
@@ -107,6 +134,8 @@ class Mark:
     x: float
     kind: MarkKind
     quarter_bpm: float | None = None
+    staff: int | None = None
+    loudness: int | None = None
 
 
 @dataclass
@@ -121,6 +150,7 @@ class SystemNotation:
     time_signatures: list[TimeSignature] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
     tuplets: list[Tuplet] = field(default_factory=list)
+    tremolos: list[Tremolo] = field(default_factory=list)
     octave_shifts: list[OctaveShift] = field(default_factory=list)
     voltas: list[Volta] = field(default_factory=list)
     marks: list[Mark] = field(default_factory=list)

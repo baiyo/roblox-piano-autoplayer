@@ -12,13 +12,18 @@ from roblox_piano.score.model import Note, Score
 TICKS_PER_QUARTER = 480
 MICROSECONDS_PER_MINUTE = 60_000_000
 MAXIMUM_MICROSECONDS_PER_QUARTER = 0xFFFFFF
-NOTE_VELOCITY = 80
+QUIETEST_VELOCITY = 1
+LOUDEST_VELOCITY = 127
 
 MidiEvent = tuple[int, int, bytes]
 
 
 def _to_ticks(beats: float) -> int:
     return round(beats * TICKS_PER_QUARTER)
+
+
+def _to_velocity(loudness: int) -> int:
+    return min(max(loudness, QUIETEST_VELOCITY), LOUDEST_VELOCITY)
 
 
 def _variable_length(value: int) -> bytes:
@@ -55,18 +60,21 @@ def _tempo_track(score: Score) -> bytes:
 
 def _staff_track(notes: list[Note], channel: int) -> bytes:
     spans_by_pitch: defaultdict[int, dict[int, int]] = defaultdict(dict)
+    velocities: dict[tuple[int, int], int] = {}
     for note in notes:
         start = _to_ticks(note.start_beat)
         end = max(start + 1, _to_ticks(note.start_beat + note.duration_beats))
         spans = spans_by_pitch[note.midi_pitch]
         spans[start] = max(end, spans.get(start, 0))
+        onset = (note.midi_pitch, start)
+        velocities[onset] = max(_to_velocity(note.loudness), velocities.get(onset, 0))
 
     events: list[MidiEvent] = []
     for pitch, spans in spans_by_pitch.items():
         starts = sorted(spans)
         for start, next_start in zip(starts, [*starts[1:], None]):
             end = spans[start] if next_start is None else min(spans[start], next_start)
-            events.append((start, 1, bytes([0x90 | channel, pitch, NOTE_VELOCITY])))
+            events.append((start, 1, bytes([0x90 | channel, pitch, velocities[(pitch, start)]])))
             events.append((end, 0, bytes([0x80 | channel, pitch, 0])))
     return _build_track(events)
 

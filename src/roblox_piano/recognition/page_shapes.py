@@ -91,8 +91,10 @@ def extract_page_shapes(page: pymupdf.Page) -> PageShapes:
     for drawing in page.get_drawings():
         if "f" in drawing["type"] and _is_dark(drawing.get("fill")):
             shapes.extend(_filled_shapes(drawing["items"]))
-        elif "s" in drawing["type"] and _is_dark(drawing.get("color")):
-            segments.extend(_stroked_segments(drawing["items"], float(drawing["width"] or 0)))
+        if "s" in drawing["type"] and _is_dark(drawing.get("color")):
+            is_filled = "f" in drawing["type"]
+            items = _lone_lines(drawing["items"]) if is_filled else drawing["items"]
+            segments.extend(_stroked_segments(items, float(drawing["width"] or 0)))
     shapes.extend(_font_shapes(page))
     return PageShapes(
         tuple(_without_duplicates(shapes)),
@@ -153,6 +155,21 @@ def _shapes_from_contours(
         )
         for group in group_nested([polygon for polygon, _ in contours])
     ]
+
+
+def _lone_lines(items: list[Any]) -> list[Any]:
+    lone: list[Any] = []
+    for index, item in enumerate(items):
+        if item[0] != "l":
+            continue
+        previous_end = _point(items[index - 1][-1]) if index and items[index - 1][0] in "lc" else None
+        following = items[index + 1] if index + 1 < len(items) else None
+        next_start = _point(following[1]) if following and following[0] in "lc" else None
+        is_joined_before = previous_end is not None and _distance(previous_end, _point(item[1])) < JOIN_TOLERANCE
+        is_joined_after = next_start is not None and _distance(next_start, _point(item[2])) < JOIN_TOLERANCE
+        if not is_joined_before and not is_joined_after:
+            lone.append(item)
+    return lone
 
 
 def _stroked_segments(items: list[Any], thickness: float) -> list[Segment]:

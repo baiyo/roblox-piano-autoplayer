@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 
-from roblox_piano.score.model import Note, Score, TempoChange
+from roblox_piano.score.model import DEFAULT_LOUDNESS, Note, PedalSpan, Score, TempoChange
 
 FORMAT_VERSION = 1
 MAXIMUM_FILE_BYTES = 20_000_000
@@ -14,6 +14,7 @@ MAXIMUM_BEAT = 1_000_000.0
 MAXIMUM_QUARTER_BPM = 1_000.0
 MAXIMUM_MIDI_PITCH = 127
 MAXIMUM_STAFF = 63
+MAXIMUM_LOUDNESS = 127
 
 SCORE_FIELDS = frozenset(
     {
@@ -26,6 +27,9 @@ SCORE_FIELDS = frozenset(
     }
 )
 NOTE_FIELDS = frozenset({"start_beat", "midi_pitch", "duration_beats", "staff"})
+OPTIONAL_SCORE_FIELDS = frozenset({"pedal_spans"})
+OPTIONAL_NOTE_FIELDS = frozenset({"loudness", "is_slurred"})
+PEDAL_FIELDS = frozenset({"start_beat", "end_beat"})
 TEMPO_FIELDS = frozenset({"start_beat", "quarter_bpm"})
 
 
@@ -33,10 +37,15 @@ class ScoreFormatError(ValueError):
     pass
 
 
-def _read_object(value: object, fields: frozenset[str], place: str) -> dict[str, object]:
+def _read_object(
+    value: object,
+    fields: frozenset[str],
+    place: str,
+    optional: frozenset[str] = frozenset(),
+) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ScoreFormatError(f"{place} must be an object.")
-    if set(value) != fields:
+    if set(value) - optional != fields:
         raise ScoreFormatError(f"{place} must have exactly these fields: {', '.join(sorted(fields))}.")
     return value
 
@@ -68,8 +77,14 @@ def _read_integer(value: object, place: str, maximum: int) -> int:
     return value
 
 
+def _read_flag(value: object, place: str) -> bool:
+    if not isinstance(value, bool):
+        raise ScoreFormatError(f"{place} must be true or false.")
+    return value
+
+
 def _read_note(value: object, place: str) -> Note:
-    data = _read_object(value, NOTE_FIELDS, place)
+    data = _read_object(value, NOTE_FIELDS, place, OPTIONAL_NOTE_FIELDS)
     return Note(
         start_beat=_read_number(data["start_beat"], f"{place} start_beat", MAXIMUM_BEAT, True),
         midi_pitch=_read_integer(data["midi_pitch"], f"{place} midi_pitch", MAXIMUM_MIDI_PITCH),
@@ -80,7 +95,24 @@ def _read_note(value: object, place: str) -> Note:
             False,
         ),
         staff=_read_integer(data["staff"], f"{place} staff", MAXIMUM_STAFF),
+        loudness=_read_integer(
+            data.get("loudness", DEFAULT_LOUDNESS),
+            f"{place} loudness",
+            MAXIMUM_LOUDNESS,
+        ),
+        is_slurred=_read_flag(data.get("is_slurred", False), f"{place} is_slurred"),
     )
+
+
+def _read_pedal_span(value: object, place: str) -> PedalSpan:
+    data = _read_object(value, PEDAL_FIELDS, place)
+    span = PedalSpan(
+        start_beat=_read_number(data["start_beat"], f"{place} start_beat", MAXIMUM_BEAT, True),
+        end_beat=_read_number(data["end_beat"], f"{place} end_beat", MAXIMUM_BEAT, False),
+    )
+    if span.end_beat <= span.start_beat:
+        raise ScoreFormatError(f"{place} must end after it starts.")
+    return span
 
 
 def _read_tempo_change(value: object, place: str) -> TempoChange:
@@ -101,7 +133,7 @@ def score_from_json(text: str) -> Score:
         document: object = json.loads(text)
     except (json.JSONDecodeError, RecursionError) as error:
         raise ScoreFormatError(f"This is not valid JSON: {error}") from error
-    data = _read_object(document, SCORE_FIELDS, "The song file")
+    data = _read_object(document, SCORE_FIELDS, "The song file", OPTIONAL_SCORE_FIELDS)
     if data["format_version"] != FORMAT_VERSION:
         raise ScoreFormatError(f"format_version must be {FORMAT_VERSION}.")
     return Score(
@@ -121,6 +153,13 @@ def score_from_json(text: str) -> Score:
         warnings=tuple(
             _read_text(item, f"Warning {number}")
             for number, item in enumerate(_read_list(data["warnings"], "warnings"), start=1)
+        ),
+        pedal_spans=tuple(
+            _read_pedal_span(item, f"Pedal span {number}")
+            for number, item in enumerate(
+                _read_list(data.get("pedal_spans", []), "pedal_spans"),
+                start=1,
+            )
         ),
     )
 
@@ -143,8 +182,17 @@ def score_to_json(score: Score) -> str:
                 "midi_pitch": note.midi_pitch,
                 "duration_beats": note.duration_beats,
                 "staff": note.staff,
+                "loudness": note.loudness,
+                "is_slurred": note.is_slurred,
             }
             for note in score.notes
+        ],
+        "pedal_spans": [
+            {
+                "start_beat": span.start_beat,
+                "end_beat": span.end_beat,
+            }
+            for span in score.pedal_spans
         ],
         "warnings": list(score.warnings),
     }

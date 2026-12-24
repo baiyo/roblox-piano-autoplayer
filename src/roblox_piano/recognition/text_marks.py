@@ -7,7 +7,11 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from roblox_piano.recognition.geometry import Box, merge_boxes
-from roblox_piano.recognition.glyph_classifier import classify_character, classify_music_glyph
+from roblox_piano.recognition.glyph_classifier import (
+    classify_character,
+    classify_music_glyph,
+    classify_thin_character,
+)
 from roblox_piano.recognition.notation import Mark, MarkKind
 from roblox_piano.recognition.page_shapes import Shape
 
@@ -16,6 +20,19 @@ WORD_GAP = 1.6
 SLOW_DOWN = re.compile(r"^(poco|a|molto|un|sempre)*(rit|rall|slower|allarg|calando)", re.I)
 SPEED_UP = re.compile(r"^(poco|a|molto|un|sempre)*(accel|string(endo)?$)", re.I)
 RESTORE = re.compile(r"^(atempo|tempo(i|1|primo)|.*atempo$)", re.I)
+LOUDER = re.compile(r"^(poco|a|molto|sempre)*cresc", re.I)
+SOFTER = re.compile(r"^(poco|a|molto|sempre)*(dim(in|$)|decresc|smorz|morendo)", re.I)
+SWING = re.compile(r"^(medium|med|slow|fast|light|easy|jazz)?swing(feel)?$", re.I)
+STRAIGHT = re.compile(r"^straight(eighths|8ths|feel)?$", re.I)
+WORD_MARKS = (
+    (SLOW_DOWN, MarkKind.SLOW_DOWN),
+    (SPEED_UP, MarkKind.SPEED_UP),
+    (RESTORE, MarkKind.RESTORE),
+    (LOUDER, MarkKind.LOUDER_TEXT),
+    (SOFTER, MarkKind.SOFTER_TEXT),
+    (SWING, MarkKind.SWING),
+    (STRAIGHT, MarkKind.STRAIGHT),
+)
 NAMED_TEMPOS = {
     "larghetto": 63.0,
     "largo": 50.0,
@@ -99,12 +116,9 @@ def read_text_lines(shapes: Iterable[Shape], space: float) -> list[TextLine]:
 
 def interpret_text(line: TextLine) -> Mark | None:
     compact = re.sub(r"[^A-Za-z0-9]", "", line.text)
-    if SLOW_DOWN.search(compact):
-        return Mark(line.box.x0, MarkKind.SLOW_DOWN)
-    if SPEED_UP.search(compact):
-        return Mark(line.box.x0, MarkKind.SPEED_UP)
-    if RESTORE.search(compact):
-        return Mark(line.box.x0, MarkKind.RESTORE)
+    for pattern, kind in WORD_MARKS:
+        if pattern.search(compact):
+            return Mark(line.box.x0, kind)
     for name, bpm in NAMED_TEMPOS.items():
         if compact.lower().startswith(name):
             return Mark(line.box.x0, MarkKind.TEMPO, bpm)
@@ -150,7 +164,7 @@ def _number_after(equals: Box, shapes: Sequence[Shape], space: float) -> tuple[s
     for shape in row:
         if shape.box.x0 - end_x > (1.8 if not digits else 0.7) * space:
             break
-        digit = classify_character(shape, DIGITS)
+        digit = classify_character(shape, DIGITS) or classify_thin_character(shape)
         if digit is None or digit not in DIGITS:
             break
         digits += digit

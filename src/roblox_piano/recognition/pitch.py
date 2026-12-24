@@ -78,7 +78,14 @@ class StaffPitchReader:
             self._measure_alterations[step] = head.accidental
         letter = step % 7
         alteration = self._measure_alterations.get(step, self._key.get(letter, 0))
-        return 12 * (step // 7 + 1) + NATURAL_SEMITONES[letter] + alteration
+        pitch = 12 * (step // 7 + 1) + NATURAL_SEMITONES[letter] + alteration
+        if head.has_trill:
+            head.trill_semitones = self._pitch_in_key(step + 1) - pitch
+        return pitch
+
+    def _pitch_in_key(self, step: int) -> int:
+        letter = step % 7
+        return 12 * (step // 7 + 1) + NATURAL_SEMITONES[letter] + self._key.get(letter, 0)
 
 
 def attach_accidentals(

@@ -12,6 +12,7 @@ from roblox_piano.recognition.notation import (
     Measure,
     PlacedHead,
     SystemNotation,
+    Tremolo,
 )
 from roblox_piano.recognition.pitch import StaffPitchReader, attach_accidentals
 from roblox_piano.recognition.rhythm import MeasureTimer, MeasureTiming
@@ -92,7 +93,7 @@ class MeasureReader:
         self.warnings.extend(f"Measure {number}: {text}." for text in timing.warnings)
         pitches = self._read_pitches(notation, events, left, right)
         measure = Measure(timing.length, starts_repeat=starts_repeat, ends_repeat=ends_repeat)
-        measure.heads = self._place_heads(events, timing, pitches)
+        measure.heads = self._place_heads(events, timing, pitches, notation.tremolos)
         measure.marks = self._place_marks(notation, events, timing, left, right)
         center = (max(left, first_x) + right) / 2
         for volta in notation.voltas:
@@ -184,7 +185,9 @@ class MeasureReader:
                     shift.semitones
                     for shift in notation.octave_shifts
                     if shift.staff == staff
-                    and shift.x0 - notation.space <= head.box.center_x <= shift.x1 + notation.space
+                    and shift.x0 - 0.3 * notation.space
+                    <= head.box.center_x
+                    <= shift.x1 + 0.3 * notation.space
                 )
             for clef in clefs:
                 reader.set_clef(clef)
@@ -195,11 +198,32 @@ class MeasureReader:
         events: Sequence[Event],
         timing: MeasureTiming,
         pitches: dict[int, int],
+        tremolos: Sequence[Tremolo],
     ) -> list[PlacedHead]:
         placed: list[PlacedHead] = []
+        alternating: set[int] = set()
+        for tremolo in tremolos:
+            pair = (tremolo.first, tremolo.second)
+            if any(id(event) not in timing.starts for event in pair) or any(
+                head.starts_tie or head.ends_tie for event in pair for head in event.heads
+            ):
+                continue
+            alternating.update(id(event) for event in pair)
+            first_start = timing.starts[id(tremolo.first)]
+            end = timing.starts[id(tremolo.second)] + timing.durations[id(tremolo.second)]
+            for index in range(int((end - first_start) / tremolo.unit)):
+                placed.extend(
+                    PlacedHead(
+                        first_start + index * tremolo.unit,
+                        tremolo.unit,
+                        pitches[id(head)],
+                        head,
+                    )
+                    for head in pair[index % 2].heads
+                )
         for event in events:
             start = timing.starts.get(id(event))
-            if start is None:
+            if start is None or id(event) in alternating:
                 continue
             placed.extend(
                 PlacedHead(start, timing.durations[id(event)], pitches[id(head)], head)

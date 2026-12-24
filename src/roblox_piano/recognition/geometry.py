@@ -10,6 +10,9 @@ Polygon = tuple[Point, ...]
 
 GRID_SIZE = 24
 CURVE_STEPS = 8
+WHOLE_GRID = (1 << GRID_SIZE * GRID_SIZE) - 1
+FIRST_COLUMN = sum(1 << (row * GRID_SIZE) for row in range(GRID_SIZE))
+LAST_COLUMN = FIRST_COLUMN << (GRID_SIZE - 1)
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,17 @@ def rasterize(contours: Sequence[Polygon], box: Box) -> int:
 def overlap_ratio(bits_a: int, bits_b: int) -> float:
     union = (bits_a | bits_b).bit_count()
     return (bits_a & bits_b).bit_count() / union if union else 0.0
+
+
+def tolerant_overlap_ratio(bits_a: int, bits_b: int) -> float:
+    total = bits_a.bit_count() + bits_b.bit_count()
+    near_misses = (bits_a & _grow(bits_b)).bit_count() + (bits_b & _grow(bits_a)).bit_count()
+    return near_misses / total if total else 0.0
+
+
+def _grow(bits: int) -> int:
+    wide = bits | ((bits & ~LAST_COLUMN) << 1) | ((bits & ~FIRST_COLUMN) >> 1)
+    return (wide | (wide << GRID_SIZE) | (wide >> GRID_SIZE)) & WHOLE_GRID
 
 
 def group_nested(contours: Sequence[Polygon]) -> list[list[Polygon]]:
