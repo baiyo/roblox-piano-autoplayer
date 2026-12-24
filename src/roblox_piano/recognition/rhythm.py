@@ -8,12 +8,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import product
 
+from roblox_piano.recognition.beam_runs import connect_beams
 from roblox_piano.recognition.notation import Event, StemDirection, Tuplet
+from roblox_piano.recognition.run_timer import RunTimer
 
 COLUMN_WIDTH = 0.9
 SHARED_COLUMN_WIDTH = 1.8
 DISPLACED_COLUMN_WIDTH = 1.4
 LARGEST_VOICE_SEARCH = 6
+CLEARLY_LONGER = Fraction(5, 4)
 
 Durations = Mapping[int, Fraction]
 Starts = dict[int, Fraction]
@@ -41,12 +44,14 @@ class MeasureTimer:
         meter: Fraction,
         space: float,
         may_be_short: bool,
+        is_free: bool = False,
     ) -> None:
         self._events = [event for event in events if not event.is_grace]
         self._tuplets = tuplets
         self._meter = meter
         self._space = space
         self._may_be_short = may_be_short
+        self._is_free = is_free
 
     def solve(self) -> MeasureTiming:
         by_staff: dict[int, list[Event]] = defaultdict(list)
@@ -60,6 +65,10 @@ class MeasureTimer:
             for events in by_staff.values()
             if len(events) == 1 and events[0].fills_measure
         }
+        if self._is_free:
+            free = self._solve_runs(full_rests, None)
+            if free is not None:
+                return free
         length = self._measure_length(by_staff, full_rests)
         starts: Starts = {}
         durations: dict[int, Fraction] = {}
@@ -109,11 +118,34 @@ class MeasureTimer:
                 if guess is not None:
                     starts.update(guess[0])
                     durations.update(guess[1])
+        is_overfull = length > self._meter and not self._may_be_short
+        if warnings or length < self._meter or is_overfull:
+            squeezed = self._solve_runs(full_rests, self._meter)
+            if squeezed is None and warnings:
+                squeezed = self._solve_runs(full_rests, 2 * self._meter)
+            if squeezed is None and warnings:
+                free = self._solve_runs(full_rests, None)
+                if free is not None and not 1 < free.length / self._meter < CLEARLY_LONGER:
+                    squeezed = free
+            if squeezed is not None:
+                return squeezed
         if length != self._meter and not self._may_be_short:
             warnings.append(
                 f"lasts {float(length):g} beats but the time signature allows {float(self._meter):g}"
             )
         return MeasureTiming(starts, durations, length, tuple(warnings))
+
+    def _solve_runs(self, full_rests: set[int], length: Fraction | None) -> MeasureTiming | None:
+        written = self._duration_choices(self._events)[0]
+        timing = RunTimer(self._events, written, self._space).solve(length)
+        if timing is None:
+            return None
+        starts = dict(timing.starts)
+        durations = dict(timing.durations)
+        for event_id in full_rests:
+            starts[event_id] = Fraction(0)
+            durations[event_id] = timing.length
+        return MeasureTiming(starts, durations, timing.length, ())
 
     def _keeps_written(self, durations: Durations) -> bool:
         return all(
@@ -241,7 +273,7 @@ class MeasureTimer:
         labelled = self._duration_choices(events)[0]
         groups = [
             group
-            for group in _beam_groups(events)
+            for group in connect_beams(events)
             if len(group) > 1 and all(labelled[id(event)] == event.duration for event in group)
         ]
         if len(groups) > LARGEST_VOICE_SEARCH:
@@ -482,7 +514,7 @@ class MeasureTimer:
     ) -> tuple[Starts, int]:
         starts: Starts = {}
         faults = 0
-        for block in sorted(_beam_groups(events), key=lambda group: (group[0].x, -len(group))):
+        for block in sorted(connect_beams(events), key=lambda group: (group[0].x, -len(group))):
             start = self._block_start(block, events, starts, durations)
             if start is None:
                 start = max(
@@ -731,7 +763,7 @@ def _continues_tie(event: Event, other: Event) -> bool:
 def _steadiness(events: Sequence[Event], starts: Starts, durations: Durations) -> int:
     return sum(
         starts[id(second)] - starts[id(first)] == durations[id(first)]
-        for group in _beam_groups(events)
+        for group in connect_beams(events)
         for first, second in zip(group, group[1:])
     )
 
@@ -743,14 +775,3 @@ def _tuplet_ratio(count: int) -> Fraction:
     while normal * 2 < count:
         normal *= 2
     return Fraction(normal, count)
-
-
-def _beam_groups(events: Sequence[Event]) -> list[list[Event]]:
-    groups: list[tuple[set[int], list[Event]]] = []
-    for event in sorted(events, key=lambda item: item.x):
-        joined = [group for group in groups if group[0] & event.beams]
-        groups = [group for group in groups if not group[0] & event.beams]
-        beams = set(event.beams).union(*(group[0] for group in joined))
-        members = [member for group in joined for member in group[1]] + [event]
-        groups.append((beams, members))
-    return [members for _, members in groups]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from fractions import Fraction
 
+from roblox_piano.recognition.cadenza import release_cadenza
 from roblox_piano.recognition.notation import (
     Accidental,
     Event,
@@ -82,12 +83,14 @@ class MeasureReader:
                 reader.begin_measure()
             return
         number = len(self.measures) + 1
+        is_free = release_cadenza(events, notation.space)
         timer = MeasureTimer(
             events,
             notation.tuplets,
             self._meter,
             notation.space,
             may_be_short=number == 1 or ends_repeat or starts_repeat,
+            is_free=is_free,
         )
         timing = timer.solve()
         self.warnings.extend(f"Measure {number}: {text}." for text in timing.warnings)
