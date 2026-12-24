@@ -10,6 +10,7 @@ from roblox_piano.recognition.notation import (
     Event,
     Mark,
     Measure,
+    NavigationKind,
     PlacedHead,
     SystemNotation,
     Tremolo,
@@ -35,6 +36,7 @@ class MeasureReader:
         self.warnings: list[str] = []
         self._pitch_readers: dict[int, StaffPitchReader] = {}
         self._meter = Fraction(4)
+        self._next_signs: frozenset[NavigationKind] = frozenset()
 
     def read_system(self, notation: SystemNotation) -> None:
         for text in notation.warnings:
@@ -99,6 +101,7 @@ class MeasureReader:
         for volta in notation.voltas:
             if volta.x0 <= center <= volta.x1:
                 measure.passes = volta.passes
+        measure.navigation = self._place_navigation(notation, left, right, first_x)
         self.measures.append(measure)
 
     def _read_key_change(
@@ -287,3 +290,27 @@ class MeasureReader:
             )
             placed.append((offset, mark))
         return placed
+
+    def _place_navigation(
+        self,
+        notation: SystemNotation,
+        left: float,
+        right: float,
+        first_x: float,
+    ) -> frozenset[NavigationKind]:
+        """Words count at the end of their bar. A sign counts at the nearest bar start."""
+        reach = 3 * notation.space
+        opening = left - reach if left != notation.x0 else float("-inf")
+        closing = right - reach if right != notation.barlines[-1].x else float("inf")
+        kinds = set(self._next_signs)
+        later: set[NavigationKind] = set()
+        for mark in notation.navigation:
+            if mark.kind not in (NavigationKind.SEGNO, NavigationKind.CODA):
+                end = min(mark.box.x1 - notation.space, notation.barlines[-1].x - notation.space)
+                if left <= end < right:
+                    kinds.add(mark.kind)
+            elif opening <= mark.box.center_x < closing:
+                is_at_start = mark.box.x0 < max(left, first_x) + reach
+                (kinds if is_at_start else later).add(mark.kind)
+        self._next_signs = frozenset(later)
+        return frozenset(kinds)

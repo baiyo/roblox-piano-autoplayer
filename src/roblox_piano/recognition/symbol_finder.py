@@ -7,6 +7,11 @@ from roblox_piano.recognition.dot_counter import DotCounter
 from roblox_piano.recognition.expression_finder import ExpressionFinder
 from roblox_piano.recognition.head_finder import HeadFinder
 from roblox_piano.recognition.loose_digits import read_loose_digits
+from roblox_piano.recognition.navigation_finder import (
+    find_navigation_signs,
+    interpret_navigation,
+    join_words_and_signs,
+)
 from roblox_piano.recognition.notation import SystemNotation
 from roblox_piano.recognition.note_event_finder import NoteEventFinder
 from roblox_piano.recognition.octave_shift_finder import OctaveShiftFinder
@@ -89,7 +94,15 @@ class SymbolFinder:
             self._page.use(shape)
 
     def _read_text(self, notation: SystemNotation, metronomes_present: bool) -> None:
-        for line in read_text_lines(self._own_unused_shapes(), self._page.space):
+        space = self._page.space
+        unused = [shape for shape in self._page.shapes if not self._page.is_used(shape)]
+        signs = find_navigation_signs(unused, self._page.system.top, space)
+        for shape, _ in signs:
+            self._page.use(shape)
+        lines = read_text_lines(self._own_unused_shapes(), space)
+        words = [word for line in lines if (word := interpret_navigation(line)) is not None]
+        notation.navigation = join_words_and_signs(words, [sign for _, sign in signs], space)
+        for line in lines:
             mark = interpret_text(line)
             if mark is None or (mark.quarter_bpm is not None and metronomes_present):
                 continue

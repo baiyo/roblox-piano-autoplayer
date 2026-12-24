@@ -9,6 +9,7 @@ from fractions import Fraction
 
 from roblox_piano.recognition.loudness import LoudnessCurve
 from roblox_piano.recognition.notation import Mark, MarkKind, Measure, NoteHead
+from roblox_piano.recognition.playing_order import playing_order
 from roblox_piano.recognition.swing import SwingFeel
 from roblox_piano.score.model import Note, PedalSpan, Score, TempoChange
 
@@ -17,7 +18,6 @@ FINAL_SLOWDOWN = 0.7
 FINAL_SPEEDUP = 1.25
 LONGEST_TEMPO_RAMP = Fraction(8)
 RAMP_STEP = Fraction(1, 2)
-LONGEST_PLAYTHROUGH = 5000
 FERMATA_STRETCH = 1.75
 STACCATO_LENGTH = Fraction(1, 2)
 ARPEGGIO_SECONDS_PER_NOTE = 0.04
@@ -54,7 +54,7 @@ class SoundingNote:
 
 
 def perform(title: str, measures: Sequence[Measure], warnings: Sequence[str]) -> Score:
-    order = _playing_order(measures)
+    order = playing_order(measures)
     messages = list(warnings)
     sounding: list[SoundingNote] = []
     marks: list[tuple[Fraction, Mark]] = []
@@ -304,36 +304,6 @@ def _tied_predecessor(
         and start - LARGEST_TIE_GAP <= note.end <= start
     ]
     return max(waiting, key=lambda note: note.end, default=None)
-
-
-def _playing_order(measures: Sequence[Measure]) -> list[int]:
-    order: list[int] = []
-    index = 0
-    section_start = 0
-    current_pass = 1
-    finished: set[int] = set()
-    while index < len(measures) and len(order) < LONGEST_PLAYTHROUGH:
-        measure = measures[index]
-        if measure.starts_repeat and index != section_start:
-            section_start = index
-            current_pass = 1
-        elif not measure.passes and index > 0 and index - 1 in finished:
-            section_start = index
-            current_pass = 1
-        if measure.passes and current_pass not in measure.passes:
-            index += 1
-            continue
-        order.append(index)
-        if measure.ends_repeat and index not in finished:
-            total_passes = max(measure.passes, default=1) + 1
-            if current_pass < total_passes:
-                current_pass += 1
-                if current_pass == total_passes:
-                    finished.add(index)
-                index = section_start
-                continue
-        index += 1
-    return order
 
 
 def _tempo_changes(marks: Sequence[tuple[Fraction, Mark]], end: Fraction) -> list[TempoChange]:

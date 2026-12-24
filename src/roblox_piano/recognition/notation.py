@@ -144,6 +144,21 @@ class Mark:
     loudness: int | None = None
 
 
+class NavigationKind(Enum):
+    SEGNO = "segno"
+    CODA = "coda"
+    TO_CODA = "to coda"
+    DAL_SEGNO = "dal segno"
+    DA_CAPO = "da capo"
+    FINE = "fine"
+
+
+@dataclass(frozen=True)
+class NavigationMark:
+    kind: NavigationKind
+    box: Box
+
+
 @dataclass
 class SystemNotation:
     staff_count: int
@@ -160,6 +175,7 @@ class SystemNotation:
     octave_shifts: list[OctaveShift] = field(default_factory=list)
     voltas: list[Volta] = field(default_factory=list)
     marks: list[Mark] = field(default_factory=list)
+    navigation: list[NavigationMark] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -179,3 +195,4 @@ class Measure:
     starts_repeat: bool = False
     ends_repeat: bool = False
     passes: frozenset[int] = frozenset()
+    navigation: frozenset[NavigationKind] = frozenset()
