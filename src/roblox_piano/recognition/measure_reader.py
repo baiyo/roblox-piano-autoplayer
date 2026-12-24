@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from fractions import Fraction
 
+from roblox_piano.recognition.beam_groups import beam_groups
 from roblox_piano.recognition.notation import (
     Accidental,
     Event,
@@ -13,6 +15,7 @@ from roblox_piano.recognition.notation import (
     PlacedHead,
     SystemNotation,
     Tremolo,
+    Volta,
 )
 from roblox_piano.recognition.pitch import StaffPitchReader, attach_accidentals
 from roblox_piano.recognition.rhythm import MeasureTimer, MeasureTiming
@@ -35,6 +38,7 @@ class MeasureReader:
         self.warnings: list[str] = []
         self._pitch_readers: dict[int, StaffPitchReader] = {}
         self._meter = Fraction(4)
+        self._open_volta: frozenset[int] = frozenset()
 
     def read_system(self, notation: SystemNotation) -> None:
         for text in notation.warnings:
@@ -45,6 +49,7 @@ class MeasureReader:
             reader.begin_system(
                 any(clef.staff == staff and clef.x < opening for clef in notation.clefs)
             )
+        notation.voltas = self._continue_voltas(notation)
         left = notation.x0
         starts_repeat = False
         for barline in notation.barlines:
@@ -56,6 +61,16 @@ class MeasureReader:
             self._read_measure(notation, events, left, barline.x, barline.ends_repeat, starts_repeat)
             starts_repeat = barline.starts_repeat
             left = barline.x
+
+    def _continue_voltas(self, notation: SystemNotation) -> list[Volta]:
+        voltas = [
+            replace(volta, passes=volta.passes or self._open_volta) for volta in notation.voltas
+        ]
+        voltas = [volta for volta in voltas if volta.passes]
+        reach = notation.x1 - 3 * notation.space
+        last = max(voltas, key=lambda volta: volta.x1, default=None)
+        self._open_volta = last.passes if last and last.x1 > reach else frozenset()
+        return voltas
 
     def _read_measure(
         self,
@@ -242,10 +257,16 @@ class MeasureReader:
         placed: list[PlacedHead] = []
         graces = [event for event in events if event.is_grace]
         for event in graces:
+            staves = {event.staff} | {
+                other.staff
+                for group in beam_groups(graces)
+                if len({member.staff for member in group}) > 1
+                for other in group
+            }
             followers = [
                 other
                 for other in events
-                if other.staff == event.staff and other.x > event.x and id(other) in timing.starts
+                if other.staff in staves and other.x > event.x and id(other) in timing.starts
             ]
             target = min(followers, key=lambda other: other.x, default=None)
             limit = target.x if target is not None else float("inf")
@@ -254,7 +275,7 @@ class MeasureReader:
                 {
                     other.x
                     for other in graces
-                    if other.staff == event.staff and event.x <= other.x < limit
+                    if other.staff in staves and event.x <= other.x < limit
                 }
             )
             start = target_time - GRACE_LENGTH * len(columns)
