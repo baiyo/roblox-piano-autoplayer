@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from roblox_piano.recognition.loudness import LoudnessCurve
 from roblox_piano.recognition.notation import Mark, MarkKind, Measure, NoteHead
 from roblox_piano.recognition.playing_order import playing_order
 from roblox_piano.recognition.swing import SwingFeel
+from roblox_piano.recognition.tempo_guess import fastest_playable_bpm
 from roblox_piano.score.model import Note, PedalSpan, Score, TempoChange
 
 DEFAULT_BPM = 120.0
@@ -70,6 +71,13 @@ def perform(title: str, measures: Sequence[Measure], warnings: Sequence[str]) ->
             for offset, mark in measure.marks
         )
         time += measure.length
+    bpm_limit = fastest_playable_bpm(float(note.start) for note in sounding)
+    if any(_is_too_fast(mark, bpm_limit) for _, mark in marks):
+        marks = [
+            (start, replace(mark, quarter_bpm=bpm_limit) if _is_too_fast(mark, bpm_limit) else mark)
+            for start, mark in marks
+        ]
+        messages.append(f"The runs are too fast for that estimate, so {bpm_limit} BPM is used.")
     if not any(mark.kind is MarkKind.TEMPO for _, mark in marks):
         messages.append(f"No tempo mark was found, so {DEFAULT_BPM:g} BPM is used.")
     measure_ends = [*measure_starts[1:], time]
@@ -87,6 +95,15 @@ def perform(title: str, measures: Sequence[Measure], warnings: Sequence[str]) ->
         tuple(float(start) for start in measure_starts),
         tuple(messages),
         tuple(_pedal_spans(marks, time)),
+    )
+
+
+def _is_too_fast(mark: Mark, bpm_limit: int | None) -> bool:
+    return (
+        mark.is_estimated
+        and mark.quarter_bpm is not None
+        and bpm_limit is not None
+        and mark.quarter_bpm > bpm_limit
     )
 
 

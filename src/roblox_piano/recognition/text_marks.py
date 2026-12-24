@@ -123,7 +123,7 @@ def interpret_text(line: TextLine) -> Mark | None:
             return Mark(line.box.x0, kind)
     for name, bpm in NAMED_TEMPOS.items():
         if compact.lower().startswith(name):
-            return Mark(line.box.x0, MarkKind.TEMPO, bpm)
+            return Mark(line.box.x0, MarkKind.TEMPO, bpm, is_estimated=True)
     return None
 
 

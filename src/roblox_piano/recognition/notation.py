@@ -143,6 +143,7 @@ class Mark:
     quarter_bpm: float | None = None
     staff: int | None = None
     loudness: int | None = None
+    is_estimated: bool = False
 
 
 class NavigationKind(Enum):

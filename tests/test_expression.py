@@ -197,3 +197,13 @@ def test_words_are_understood(text: str, kind: MarkKind) -> None:
 
 def test_rubato_does_not_change_anything() -> None:
     assert interpret_text(TextLine("rubato", Box(0.0, 0.0, 1.0, 1.0))) is None
+
+
+@pytest.mark.parametrize(("is_estimated", "bpm"), [(True, 90.0), (False, 132.0)])
+def test_an_estimated_tempo_is_slowed_for_very_fast_runs(is_estimated: bool, bpm: float) -> None:
+    head = _quarters()[0].head
+    run = [PlacedHead(Fraction(step, 8), Fraction(1, 8), 60, head) for step in range(32)]
+    tempo = Mark(0.0, MarkKind.TEMPO, quarter_bpm=132.0, is_estimated=is_estimated)
+    assert perform("Test", [Measure(Fraction(4), run, [(Fraction(0), tempo)])], ()).tempo_changes[
+        0
+    ] == TempoChange(0.0, bpm)
