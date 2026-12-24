@@ -11,6 +11,8 @@ from roblox_piano.recognition.head_finder import HEAD_DURATIONS
 from roblox_piano.recognition.notation import NoteHead, StemDirection
 from roblox_piano.recognition.system_shapes import SystemShapes
 
+DOT_REACH = 0.7
+
 
 class DotCounter:
     def __init__(self, page: SystemShapes, stems: Sequence[Stem]) -> None:
@@ -37,7 +39,7 @@ class DotCounter:
             and not self._page.is_used(glyph.shape)
             and glyph.box.x0 > anchor.x1
             and glyph.box.x0 < right + 3 * self._space
-            and abs(glyph.box.center_y - anchor.center_y) < 0.7 * self._space
+            and abs(glyph.box.center_y - anchor.center_y) < DOT_REACH * self._space
             and not self._is_articulation(glyph.box)
             and not self._belongs_to_later_head(glyph.box, anchor)
         ]
@@ -66,14 +68,18 @@ class DotCounter:
         return max([right, *members])
 
     def _belongs_to_later_head(self, dot: Box, anchor: Box) -> bool:
-        return any(
-            glyph.name in HEAD_DURATIONS
-            and glyph.box.x0 > anchor.x0 + 0.5 * self._space
-            and glyph.box.x1 < dot.x0
-            and abs(glyph.box.center_y - dot.center_y)
-            <= abs(anchor.center_y - dot.center_y) + 0.1 * self._space
-            for glyph in self._page.glyphs
-        )
+        anchor_gap = abs(anchor.center_y - dot.center_y)
+        for glyph in self._page.glyphs:
+            head = glyph.box
+            if glyph.name not in HEAD_DURATIONS or head.x1 >= dot.x0:
+                continue
+            gap = abs(head.center_y - dot.center_y)
+            is_next_column = head.x0 > anchor.x1 + 0.3 * self._space
+            if is_next_column and gap < DOT_REACH * self._space:
+                return True
+            if head.x0 > anchor.x0 + 0.5 * self._space and gap <= anchor_gap + 0.1 * self._space:
+                return True
+        return False
 
     def _is_articulation(self, dot: Box) -> bool:
         return any(

@@ -12,6 +12,7 @@ from roblox_piano.recognition.page_shapes import Shape
 from roblox_piano.recognition.system_shapes import SystemShapes
 
 FLAG_LEVELS = {"flag8th": 1, "flag16th": 2, "flag32nd": 3, "flag64th": 4}
+LOOSE_CHORD_WIDTHS = 1.2
 
 
 class NoteEventFinder:
@@ -59,7 +60,7 @@ class NoteEventFinder:
             if (
                 last is not None
                 and last.staff == head.staff
-                and head.box.x0 - last.box.x0 < 1.6 * self._space
+                and head.box.x0 - last.box.x0 < LOOSE_CHORD_WIDTHS * last.box.width
                 and head.base_duration == last.base_duration
             ):
                 clusters[-1].append(head)

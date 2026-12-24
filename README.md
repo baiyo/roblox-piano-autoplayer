@@ -73,4 +73,4 @@ Run these with `.venv\Scripts\python -m roblox_piano`:
 
 ## Credits
 
-The PDF reader recognises symbols using shapes measured from the Bravura, Leland, Edwin, Emmentaler and Liberation Serif fonts. Their licences are in `licenses`.
+The PDF reader recognises symbols using shapes measured from the Bravura, Leland, Finale Maestro, Edwin, Emmentaler and Liberation Serif fonts. Their licences are in `licenses`.

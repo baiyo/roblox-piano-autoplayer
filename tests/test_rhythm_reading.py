@@ -6,8 +6,9 @@ from fractions import Fraction
 
 import pytest
 
-from roblox_piano.recognition.geometry import Box
-from roblox_piano.recognition.glyph_classifier import GlyphMatch
+from roblox_piano.recognition.dot_counter import DotCounter
+from roblox_piano.recognition.geometry import Box, bounding_box
+from roblox_piano.recognition.glyph_classifier import GlyphMatch, classify_music_glyph
 from roblox_piano.recognition.notation import (
     Barline,
     Event,
@@ -16,6 +17,7 @@ from roblox_piano.recognition.notation import (
     SystemNotation,
     Tuplet,
 )
+from roblox_piano.recognition.note_event_finder import NoteEventFinder
 from roblox_piano.recognition.octave_shift_finder import OctaveShiftFinder
 from roblox_piano.recognition.page_shapes import PageShapes, Segment, Shape
 from roblox_piano.recognition.rhythm import MeasureTimer
@@ -221,3 +223,70 @@ def test_ties_from_the_line_above_reach_their_own_notes() -> None:
     TieFinder(make_page([arc])).attach(heads, notation)
 
     assert [head.ends_tie for head in heads] == [False, True]
+
+
+def test_every_arc_between_two_chords_gets_its_own_pair_of_notes() -> None:
+    positions = (10, 8, 7, 4)
+    chords = [
+        tuple(
+            NoteHead(
+                Box(x, BASS.y_of(position) - 2.5, x + 6.0, BASS.y_of(position) + 2.5),
+                1,
+                position,
+                Fraction(1),
+                False,
+            )
+            for position in positions
+        )
+        for x in (100.0, 130.0)
+    ]
+    arcs: list[Shape] = []
+    for tip_y in (BASS.y_of(10) - 5.5, BASS.y_of(8) - 4.0, BASS.y_of(7) + 0.5, BASS.y_of(4) + 5.5):
+        outline = ((107.0, tip_y), (118.0, tip_y - 2.5), (129.0, tip_y), (118.0, tip_y - 1.5))
+        arcs.append(Shape((outline,), Box(107.0, tip_y - 2.5, 129.0, tip_y), True, None))
+    notation = SystemNotation(2, SPACE, 50.0, 500.0)
+    notation.barlines = [Barline(500.0)]
+    notation.events = [Event(chord[0].box.x0, 1, Fraction(1), chord) for chord in chords]
+
+    TieFinder(make_page(arcs)).attach([*chords[0], *chords[1]], notation)
+
+    assert all(head.starts_tie for head in chords[0])
+    assert all(head.ends_tie for head in chords[1])
+
+
+def test_dot_of_the_next_note_does_not_lengthen_a_flagged_one() -> None:
+    first = Box(100.0, 122.5, 106.5, 127.5)
+    second = Box(110.0, 125.0, 116.5, 130.0)
+    dot = make_shape(Box(118.0, 124.0, 120.0, 126.0))
+    page = make_page([])
+    page.glyphs = [
+        Glyph(make_shape(first), GlyphMatch("noteheadBlack", 1.0, 1.0, 0.0)),
+        Glyph(make_shape(second), GlyphMatch("noteheadBlack", 1.0, 1.0, 0.0)),
+        Glyph(dot, GlyphMatch("augmentationDot", 1.0, 1.0, 0.0)),
+    ]
+    dots = DotCounter(page, [])
+    heads = [NoteHead(box, 0, 0, Fraction(1), False) for box in (first, second)]
+
+    assert dots.factor_for_heads([heads[0]], flag_edge=114.0) == 1
+    assert dots.factor_for_heads([heads[1]]) == Fraction(3, 2)
+
+
+def test_whole_notes_a_second_apart_are_one_chord() -> None:
+    heads = [
+        NoteHead(Box(x, 0.0, x + 8.5, 5.0), 0, position, Fraction(4), False)
+        for x, position in ((100.0, 5), (108.2, 6), (108.2, 2))
+    ]
+    page = make_page([])
+    events = NoteEventFinder(page, DotCounter(page, [])).find(heads, [], [], [])
+    assert [len(event.heads) for event in events] == [3]
+
+
+def test_thin_eighth_rest_is_recognised() -> None:
+    outline = [
+        (0.0, 0.34), (0.1, 0.1), (0.31, 0.0), (0.53, 0.1), (0.62, 0.32), (0.58, 0.55),
+        (0.83, 0.42), (0.97, 0.15), (1.06, 0.15), (0.62, 1.86), (0.49, 1.86), (0.8, 0.64),
+        (0.55, 0.72), (0.28, 0.7), (0.08, 0.58),
+    ]
+    contour = tuple((100.0 + x * SPACE, 105.0 + y * SPACE) for x, y in outline)
+    match = classify_music_glyph(Shape((contour,), bounding_box(contour), True, None), SPACE)
+    assert match is not None and match.name == "rest8th"
