@@ -4,19 +4,24 @@ from __future__ import annotations
 
 import math
 import zipfile
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from xml.etree.ElementTree import Element, ParseError, TreeBuilder
 from xml.parsers import expat
 
-from roblox_piano.score.model import Note, Score, TempoChange
+from roblox_piano.recognition.loudness import WrittenLoudness, dynamic_marks
+from roblox_piano.recognition.notation import Mark, MarkKind, NavigationKind
+from roblox_piano.recognition.playing_order import playing_order
+from roblox_piano.recognition.tempo_curve import DEFAULT_BPM, find_opening_bpm, played_tempo
+from roblox_piano.recognition.written_line import TimedMark, WrittenBar, line_of_each_bar
+from roblox_piano.score.model import Note, Score
 
 MAX_XML_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 1000
 MAX_REPEAT_TIMES = 8
 MAX_NUMBER = 1_000_000
-DEFAULT_QUARTER_BPM = 120.0
 GRACE_NOTE_BEATS = Fraction(1, 8)
 MAX_DENOMINATOR = 10_080
 
@@ -29,6 +34,21 @@ STEP_SEMITONES = {
     "A": 9,
     "B": 11,
 }
+
+WEDGE_KINDS = {
+    "crescendo": MarkKind.LOUDER,
+    "diminuendo": MarkKind.SOFTER,
+    "stop": MarkKind.LOUDNESS_CHANGE_END,
+}
+JUMP_SOUNDS = {
+    "segno": NavigationKind.SEGNO,
+    "coda": NavigationKind.CODA,
+    "tocoda": NavigationKind.TO_CODA,
+    "dalsegno": NavigationKind.DAL_SEGNO,
+    "dacapo": NavigationKind.DA_CAPO,
+    "fine": NavigationKind.FINE,
+}
+JUMP_SIGNS = {"segno": NavigationKind.SEGNO, "coda": NavigationKind.CODA}
 
 BEAT_UNIT_QUARTERS = {
     "whole": Fraction(4),
@@ -56,9 +76,12 @@ class PlacedNote:
 
 
 @dataclass(frozen=True)
-class PlacedTempo:
+class PlacedLoudness:
     offset: Fraction
-    quarter_bpm: float
+    staff: int
+    kind: MarkKind
+    loudness: int | None = None
+    wedge: str = ""
 
 
 @dataclass
@@ -68,10 +91,12 @@ class Measure:
     nominal_length: Fraction | None = None
     may_be_short: bool = False
     notes: list[PlacedNote] = field(default_factory=list)
-    tempos: list[PlacedTempo] = field(default_factory=list)
-    repeat_forward: bool = False
-    repeat_times: int = 0
-    ending_numbers: frozenset[int] = frozenset()
+    marks: list[TimedMark] = field(default_factory=list)
+    starts_repeat: bool = False
+    ends_repeat: bool = False
+    repeat_times: int = 2
+    passes: frozenset[int] = frozenset()
+    navigation: frozenset[NavigationKind] = frozenset()
 
 
 @dataclass
@@ -80,6 +105,7 @@ class SoundingNote:
     midi_pitch: int
     end: Fraction
     staff: int
+    loudness: int
 
 
 def read_musicxml(path: Path) -> Score:
@@ -181,11 +207,14 @@ class PartReader:
         self.cursor = Fraction(0)
         self.chord_start = Fraction(0)
         self.grace_chords: list[list[tuple[int, int]]] = []
+        self.loudness_marks: list[PlacedLoudness] = []
+        self.open_wedges: dict[tuple[int, str], Sequence[int]] = {}
 
     def read_measure(self, element: Element, measure: Measure) -> None:
         self.cursor = Fraction(0)
         self.chord_start = Fraction(0)
         self.grace_chords = []
+        self.loudness_marks = []
         measure.may_be_short = measure.may_be_short or element.get("implicit") == "yes"
         for child in element:
             if child.tag == "attributes":
@@ -199,11 +228,12 @@ class PartReader:
                 self._place_grace_notes(measure)
                 self.cursor += self._read_duration(child)
             elif child.tag in ("direction", "sound"):
-                self._read_tempo(child, measure)
+                self._read_direction(child, measure)
             elif child.tag == "barline":
                 self._read_barline(child, measure)
             measure.length = max(measure.length, self.cursor)
         self._place_grace_notes(measure)
+        self._place_loudness_marks(measure)
         measure.nominal_length = measure.nominal_length or self.nominal_length
 
     def _read_attributes(self, element: Element) -> None:
@@ -223,7 +253,7 @@ class PartReader:
 
     def _read_note(self, element: Element, measure: Measure) -> None:
         pitch = _read_pitch(element)
-        staff = self.staff_offset + max(0, int(_read_number(element, "staff", "1")) - 1)
+        staff = self._read_staff(element)
         is_chord_member = element.find("chord") is not None
 
         if element.find("grace") is not None:
@@ -235,6 +265,8 @@ class PartReader:
             self._place_grace_notes(measure)
             self.chord_start = self.cursor
             self.cursor += duration
+        for dynamics in element.findall("notations/dynamics"):
+            self._read_dynamics(dynamics, self.chord_start, staff)
         if pitch is None or duration == 0 or element.find("cue") is not None:
             return
 
@@ -278,19 +310,54 @@ class PartReader:
             offset += GRACE_NOTE_BEATS
         self.grace_chords = []
 
-    def _read_tempo(self, element: Element, measure: Measure) -> None:
+    def _read_staff(self, element: Element) -> int:
+        return self.staff_offset + max(0, int(_read_number(element, "staff", "1")) - 1)
+
+    def _read_direction(self, element: Element, measure: Measure) -> None:
+        delay = _read_number(element, "offset", "0") / self.divisions
+        offset = max(Fraction(0), self.cursor + delay)
         quarter_bpm = _read_quarter_bpm(element)
-        if quarter_bpm is None:
-            return
-        offset = _read_number(element, "offset", "0") / self.divisions
-        measure.tempos.append(PlacedTempo(max(Fraction(0), self.cursor + offset), quarter_bpm))
+        if quarter_bpm is not None:
+            measure.marks.append((offset, Mark(0.0, MarkKind.TEMPO, quarter_bpm)))
+        measure.navigation |= _read_navigation(element)
+        staff = self._read_staff(element)
+        for dynamics in element.findall("direction-type/dynamics"):
+            self._read_dynamics(dynamics, offset, staff)
+        for wedge in element.findall("direction-type/wedge"):
+            kind = WEDGE_KINDS.get(wedge.get("type", ""))
+            if kind is not None:
+                number = wedge.get("number", "1")
+                self.loudness_marks.append(PlacedLoudness(offset, staff, kind, wedge=number))
+
+    def _read_dynamics(self, dynamics: Element, offset: Fraction, staff: int) -> None:
+        for symbol in dynamics:
+            for kind, loudness in dynamic_marks(symbol.tag):
+                self.loudness_marks.append(PlacedLoudness(offset, staff, kind, loudness))
+
+    def _place_loudness_marks(self, measure: Measure) -> None:
+        """Marks on one staff are for the whole part, unless another staff has its own in that bar.
+
+        A hairpin stops on the staves it started on.
+        """
+        is_shared = len({placed.staff for placed in self.loudness_marks}) == 1
+        whole_part = range(self.staff_offset, self.staff_offset + self.staff_count)
+        for placed in self.loudness_marks:
+            staves: Sequence[int] = whole_part if is_shared else (placed.staff,)
+            hairpin = (placed.staff, placed.wedge)
+            if placed.kind is MarkKind.LOUDNESS_CHANGE_END:
+                staves = self.open_wedges.pop(hairpin, staves)
+            elif placed.wedge:
+                self.open_wedges[hairpin] = staves
+            for staff in staves:
+                mark = Mark(0.0, placed.kind, staff=staff, loudness=placed.loudness)
+                measure.marks.append((placed.offset, mark))
 
     def _read_barline(self, element: Element, measure: Measure) -> None:
         ending = element.find("ending")
         if ending is not None and ending.get("type") == "start":
             numbers = ending.get("number", "").replace(",", " ").split()
             self.active_endings = frozenset(int(number) for number in numbers if number.isdecimal())
-        measure.ending_numbers = measure.ending_numbers or self.active_endings
+        measure.passes = measure.passes or self.active_endings
         if ending is not None and ending.get("type") in ("stop", "discontinue"):
             self.active_endings = frozenset()
 
@@ -298,8 +365,9 @@ class PartReader:
         if repeat is None:
             return
         if repeat.get("direction") == "forward":
-            measure.repeat_forward = True
+            measure.starts_repeat = True
             return
+        measure.ends_repeat = True
         times = repeat.get("times", "2")
         measure.repeat_times = min(int(times), MAX_REPEAT_TIMES) if times.isdecimal() else 2
 
@@ -355,65 +423,44 @@ def _validate_bpm(text: str, beat_unit: Fraction) -> float | None:
     return quarter_bpm if 1 <= quarter_bpm <= 1000 else None
 
 
-def _playback_order(measures: list[Measure]) -> list[int]:
-    order: list[int] = []
-    section_start = 0
-    pass_number = 1
-    index = 0
-    while index < len(measures):
-        measure = measures[index]
-        if measure.repeat_forward and index != section_start:
-            section_start = index
-            pass_number = 1
-        if measure.ending_numbers and pass_number not in measure.ending_numbers:
-            index += 1
-            continue
-        order.append(index)
-        if pass_number < measure.repeat_times:
-            pass_number += 1
-            index = section_start
-            continue
-        index += 1
-        if measure.repeat_times and not _continues_with_ending(measures, index):
-            section_start = index
-            pass_number = 1
-        elif measure.repeat_times:
-            pass_number += 1
-    return order
-
-
-def _continues_with_ending(measures: list[Measure], index: int) -> bool:
-    return index < len(measures) and bool(measures[index].ending_numbers)
+def _read_navigation(element: Element) -> frozenset[NavigationKind]:
+    sound = element if element.tag == "sound" else element.find("sound")
+    if sound is not None:
+        jumps = frozenset(kind for name, kind in JUMP_SOUNDS.items() if sound.get(name, "no") != "no")
+        if jumps:
+            return jumps
+    return frozenset(
+        kind for name, kind in JUMP_SIGNS.items() if element.find(f"direction-type/{name}") is not None
+    )
 
 
 def _assemble_score(title: str, measures: list[Measure]) -> Score:
+    order = playing_order(measures)
+    bars = [WrittenBar(measure.length, measure.marks) for measure in measures]
+    lines = line_of_each_bar(order, bars)
+    loudness = WrittenLoudness(lines)
     measure_starts: list[float] = []
     sounding: list[SoundingNote] = []
     open_ties: dict[tuple[int, int], SoundingNote] = {}
-    tempos: dict[Fraction, float] = {}
     measure_start = Fraction(0)
 
-    for index in _playback_order(measures):
-        measure = measures[index]
+    for index in order:
         measure_starts.append(float(measure_start))
-        for tempo in measure.tempos:
-            tempos[measure_start + tempo.offset] = tempo.quarter_bpm
-        for note in sorted(measure.notes, key=lambda placed: placed.offset):
-            _add_note(note, measure_start, sounding, open_ties)
-        measure_start += measure.length
+        for note in sorted(measures[index].notes, key=lambda placed: placed.offset):
+            level = loudness.level_at(index, note.offset, note.staff, False)
+            _add_note(note, level, measure_start, sounding, open_ties)
+        measure_start += measures[index].length
 
     warnings = _find_length_warnings(measures)
-    if not tempos:
-        warnings.append(f"No tempo was found, so {DEFAULT_QUARTER_BPM:g} beats per minute is used.")
-    first_tempo = tempos[min(tempos)] if tempos else DEFAULT_QUARTER_BPM
-    tempos.setdefault(Fraction(0), first_tempo)
+    opening_bpm = find_opening_bpm(order, bars)
+    if opening_bpm is None:
+        opening_bpm = DEFAULT_BPM
+        warnings.append(f"No tempo was found, so {DEFAULT_BPM:g} beats per minute is used.")
 
     return Score(
         title=title,
         notes=_merge_unisons(sounding),
-        tempo_changes=tuple(
-            TempoChange(float(start), quarter_bpm) for start, quarter_bpm in sorted(tempos.items())
-        ),
+        tempo_changes=tuple(played_tempo(order, bars, lines, opening_bpm)),
         measure_starts=tuple(measure_starts),
         warnings=tuple(warnings),
     )
@@ -421,6 +468,7 @@ def _assemble_score(title: str, measures: list[Measure]) -> Score:
 
 def _add_note(
     note: PlacedNote,
+    loudness: int,
     measure_start: Fraction,
     sounding: list[SoundingNote],
     open_ties: dict[tuple[int, int], SoundingNote],
@@ -434,19 +482,22 @@ def _add_note(
         tied_from.end = end
         current = tied_from
     else:
-        current = SoundingNote(start, note.midi_pitch, end, note.staff)
+        current = SoundingNote(start, note.midi_pitch, end, note.staff, loudness)
         sounding.append(current)
     if note.tie_start:
         open_ties[tie_key] = current
 
 
 def _merge_unisons(sounding: list[SoundingNote]) -> tuple[Note, ...]:
-    longest: dict[tuple[Fraction, int], SoundingNote] = {}
+    merged: dict[tuple[Fraction, int], SoundingNote] = {}
     for note in sounding:
         key = (note.start, note.midi_pitch)
-        existing = longest.get(key)
-        if existing is None or note.end > existing.end:
-            longest[key] = note
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = note
+            continue
+        longer = note if note.end > existing.end else existing
+        merged[key] = replace(longer, loudness=max(note.loudness, existing.loudness))
     return tuple(
         sorted(
             Note(
@@ -454,8 +505,9 @@ def _merge_unisons(sounding: list[SoundingNote]) -> tuple[Note, ...]:
                 midi_pitch=note.midi_pitch,
                 duration_beats=float(note.end - note.start),
                 staff=note.staff,
+                loudness=note.loudness,
             )
-            for note in longest.values()
+            for note in merged.values()
         )
     )
 

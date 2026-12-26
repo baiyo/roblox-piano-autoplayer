@@ -17,8 +17,8 @@ from roblox_piano.recognition.tempo_guess import USUAL_BPM, guess_bpm
 from roblox_piano.score.model import Score, TempoChange
 from roblox_piano.score.musicxml import MusicXmlError, read_musicxml
 
-PICTURE_READER_VERSION = 2
-ENGINE_MODULE = "homr.main"
+PICTURE_READER_VERSION = 4
+READING_SCRIPT = Path(__file__).with_name("engine") / "read_sheet.py"
 PAGE_COUNT_LINE = re.compile(r"Merging (\d+) files:")
 PAGE_START_LINE = re.compile(r"Processing .*\.png$")
 
@@ -76,7 +76,9 @@ class PictureReader:
     ) -> Score:
         arguments = ["--no-title", "--output-metronome", str(bpm), str(sheet)]
         try:
-            self._engine.run_module(ENGINE_MODULE, arguments, PageCounter(show_progress).read_line)
+            self._engine.run_script(
+                READING_SCRIPT, arguments, PageCounter(show_progress).read_line
+            )
             return read_musicxml(sheet.with_suffix(".musicxml"))
         except (ProgramError, MusicXmlError, OSError) as error:
             raise ScannedPdfError(f"No music could be read from {name}. ({error})") from error

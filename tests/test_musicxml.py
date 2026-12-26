@@ -178,3 +178,121 @@ def test_accepts_the_standard_doctype(tmp_path: Path) -> None:
 def test_reports_a_missing_file(tmp_path: Path) -> None:
     with pytest.raises(MusicXmlError, match="Could not read"):
         read_musicxml(tmp_path / "missing.musicxml")
+
+
+def direction(content: str, staff: int = 1) -> str:
+    return f"<direction>{content}<staff>{staff}</staff></direction>"
+
+
+def dynamics(name: str, staff: int = 1) -> str:
+    content = f"<direction-type><dynamics><{name}/></dynamics></direction-type>"
+    return direction(content, staff)
+
+
+def wedge(kind: str, staff: int = 1) -> str:
+    return direction(f'<direction-type><wedge type="{kind}"/></direction-type>', staff)
+
+
+def test_repeat_starts_at_the_speed_it_had_the_first_time(tmp_path: Path) -> None:
+    forward = '<barline><repeat direction="forward"/></barline>'
+    backward = '<barline><repeat direction="backward"/></barline>'
+    bars = [
+        ATTRIBUTES + '<sound tempo="120"/>' + note("C4", 8),
+        forward + note("D4", 8),
+        '<sound tempo="60"/>' + note("E4", 8) + backward,
+    ]
+    score = read_musicxml(write(tmp_path, document("".join(map(measure, bars)))))
+    assert [(change.start_beat, change.quarter_bpm) for change in score.tempo_changes] == [
+        (0, 120),
+        (8, 60),
+        (12, 120),
+        (16, 60),
+    ]
+
+
+def test_plays_a_section_as_often_as_the_repeat_says(tmp_path: Path) -> None:
+    repeat = '<barline><repeat direction="backward" times="3"/></barline>'
+    path = write(tmp_path, document(measure(ATTRIBUTES + note("C4", 8) + repeat)))
+    assert [start for start, _, _, _ in onsets(path)] == [0, 4, 8]
+
+
+def test_follows_dal_segno_al_coda(tmp_path: Path) -> None:
+    bars = [
+        ATTRIBUTES + note("C4", 8),
+        direction("<direction-type><segno/></direction-type>") + note("D4", 8),
+        note("E4", 8) + direction('<sound tocoda="coda"/>'),
+        note("F4", 8) + direction('<sound dalsegno="segno"/>'),
+        direction('<sound coda="coda"/>') + note("G4", 8),
+    ]
+    path = write(tmp_path, document("".join(map(measure, bars))))
+    assert [pitch for _, pitch, _, _ in onsets(path)] == [60, 62, 64, 65, 62, 64, 67]
+
+
+def test_da_capo_stops_at_fine(tmp_path: Path) -> None:
+    bars = [
+        ATTRIBUTES + note("C4", 8) + '<sound fine="yes"/>',
+        note("D4", 8) + '<sound dacapo="yes"/>',
+    ]
+    path = write(tmp_path, document("".join(map(measure, bars))))
+    assert [pitch for _, pitch, _, _ in onsets(path)] == [60, 62, 60]
+
+
+def test_dynamics_and_hairpins_set_the_loudness(tmp_path: Path) -> None:
+    first = dynamics("pp") + wedge("crescendo") + note("C4", 4) + note("D4", 4) + wedge("stop")
+    path = write(tmp_path, document(measure(ATTRIBUTES + first) + measure(dynamics("ff") + note("E4", 8), 2)))
+    assert [item.loudness for item in read_musicxml(path).notes] == [33, 72, 112]
+
+
+@pytest.mark.parametrize(
+    ("lower_mark", "expected"),
+    [("", {0: 33, 1: 33}), (dynamics("ff", 2), {0: 33, 1: 112})],
+)
+def test_a_lone_dynamic_is_for_both_staves(
+    tmp_path: Path,
+    lower_mark: str,
+    expected: dict[int, int],
+) -> None:
+    content = ATTRIBUTES + dynamics("pp") + lower_mark + note("C4", 8)
+    content += "<backup><duration>8</duration></backup>" + note("C3", 8, "<staff>2</staff>")
+    notes = read_musicxml(write(tmp_path, document(measure(content)))).notes
+    assert {item.staff: item.loudness for item in notes} == expected
+
+
+def two_staff_bar(before: str = "", after: str = "") -> str:
+    lower = "<backup><duration>8</duration></backup>" + note("C3", 8, "<staff>2</staff>")
+    return measure(before + note("C5", 8) + after + lower)
+
+
+def loudness_by_staff(path: Path) -> list[list[int]]:
+    notes = read_musicxml(path).notes
+    return [[item.loudness for item in notes if item.staff == staff] for staff in (0, 1)]
+
+
+def test_hairpin_for_both_staves_stops_on_both(tmp_path: Path) -> None:
+    bars = [
+        two_staff_bar(ATTRIBUTES + dynamics("p") + wedge("crescendo")),
+        two_staff_bar(dynamics("sfz", 2), wedge("stop")),
+        *[two_staff_bar()] * 3,
+        two_staff_bar(wedge("diminuendo"), wedge("stop")),
+    ]
+    upper, lower = loudness_by_staff(write(tmp_path, document("".join(bars))))
+    assert upper[2:] == lower[2:] == [65, 65, 65, 65]
+
+
+def test_hairpin_on_one_staff_does_not_stop_the_other_one(tmp_path: Path) -> None:
+    bars = [
+        two_staff_bar(ATTRIBUTES + dynamics("p") + dynamics("p", 2) + wedge("crescendo")),
+        two_staff_bar(wedge("crescendo", 2) + dynamics("p")),
+        two_staff_bar("", wedge("stop")),
+        two_staff_bar("", wedge("stop", 2)),
+        two_staff_bar(),
+    ]
+    _, lower = loudness_by_staff(write(tmp_path, document("".join(bars))))
+    assert lower == sorted(lower)
+    assert lower[2] < lower[3] < lower[4]
+
+
+def test_a_jump_marked_no_is_not_followed(tmp_path: Path) -> None:
+    bars = ATTRIBUTES + note("C4", 8), '<sound dacapo="no" fine="no"/>' + note("D4", 8)
+    path = write(tmp_path, document("".join(map(measure, bars))))
+    assert [pitch for _, pitch, _, _ in onsets(path)] == [60, 62]

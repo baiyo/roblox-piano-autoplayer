@@ -75,3 +75,19 @@ def test_a_slow_scan_blocks_nothing_and_is_read_once(root: tk.Tk, tmp_path: Path
     assert loader.loads == ["a scan", "b song"]
     picker._close()
     assert loader.is_closed
+
+
+def test_window_keeps_updating_after_an_action_fails(root: tk.Tk, tmp_path: Path) -> None:
+    errors: list[str] = []
+    root.report_callback_exception = lambda _kind, error, _trace: errors.append(str(error))
+    loader = SlowLoader(tmp_path / "cache")
+    picker = SongPicker(root, SongFolder(tmp_path), load_theme(), tmp_path / "spots.json", loader)
+
+    def fail() -> None:
+        raise RuntimeError("broken action")
+
+    picker._actions.put(fail)
+    picker._show_status_later("still here")
+    wait_for(root, lambda: picker._status.get() == "still here")
+    assert errors == ["broken action"]
+    picker._close()

@@ -7,18 +7,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 
-from roblox_piano.recognition.loudness import LoudnessCurve
+from roblox_piano.recognition.loudness import WrittenLoudness
 from roblox_piano.recognition.notation import Mark, MarkKind, Measure, NoteHead
 from roblox_piano.recognition.playing_order import playing_order
-from roblox_piano.recognition.swing import SwingFeel
+from roblox_piano.recognition.swing import SwingFeel, is_swung
+from roblox_piano.recognition.tempo_curve import DEFAULT_BPM, find_opening_bpm, played_tempo
 from roblox_piano.recognition.tempo_guess import fastest_playable_bpm
+from roblox_piano.recognition.written_line import TimedMark, WrittenBar, line_of_each_bar
 from roblox_piano.score.model import Note, PedalSpan, Score, TempoChange
 
-DEFAULT_BPM = 120.0
-FINAL_SLOWDOWN = 0.7
-FINAL_SPEEDUP = 1.25
-LONGEST_TEMPO_RAMP = Fraction(8)
-RAMP_STEP = Fraction(1, 2)
 FERMATA_STRETCH = 1.75
 STACCATO_LENGTH = Fraction(1, 2)
 ARPEGGIO_SECONDS_PER_NOTE = 0.04
@@ -29,15 +26,6 @@ BEAT_RESOLUTION = 960
 PEDAL_CARRY_REACH = Fraction(1)
 LARGEST_TIE_GAP = Fraction(1, 2)
 WHOLE_MEASURE_KINDS = frozenset({MarkKind.SWING, MarkKind.STRAIGHT})
-TEMPO_KINDS = frozenset(
-    {
-        MarkKind.TEMPO,
-        MarkKind.SLOW_DOWN,
-        MarkKind.SPEED_UP,
-        MarkKind.RESTORE,
-        MarkKind.FIRST_TEMPO,
-    }
-)
 
 
 @dataclass
@@ -45,10 +33,14 @@ class SoundingNote:
     start: Fraction
     duration: Fraction
     midi_pitch: int
-    head: NoteHead
+    heads: list[NoteHead]
     awaits_tie: bool
     is_slurred: bool
     repeat_index: int
+
+    @property
+    def head(self) -> NoteHead:
+        return self.heads[0]
 
     @property
     def end(self) -> Fraction:
@@ -59,43 +51,67 @@ def perform(title: str, measures: Sequence[Measure], warnings: Sequence[str]) ->
     order = playing_order(measures)
     messages = list(warnings)
     sounding: list[SoundingNote] = []
-    marks: list[tuple[Fraction, Mark]] = []
     measure_starts: list[Fraction] = []
     time = Fraction(0)
     for repeat_index, index in enumerate(order):
-        measure = measures[index]
         measure_starts.append(time)
-        _add_measure(measure, time, repeat_index, sounding)
-        marks.extend(
-            (time if mark.kind in WHOLE_MEASURE_KINDS else time + offset, mark)
-            for offset, mark in measure.marks
-        )
-        time += measure.length
-    bpm_limit = fastest_playable_bpm(float(note.start) for note in sounding)
-    if any(_is_too_fast(mark, bpm_limit) for _, mark in marks):
-        marks = [
-            (start, replace(mark, quarter_bpm=bpm_limit) if _is_too_fast(mark, bpm_limit) else mark)
-            for start, mark in marks
-        ]
-        messages.append(f"The runs are too fast for that estimate, so {bpm_limit} BPM is used.")
-    if not any(mark.kind is MarkKind.TEMPO for _, mark in marks):
-        messages.append(f"No tempo mark was found, so {DEFAULT_BPM:g} BPM is used.")
+        _add_measure(measures[index], time, repeat_index, sounding)
+        time += measures[index].length
     measure_ends = [*measure_starts[1:], time]
-    _apply_swing(sounding, marks, measure_ends)
+
+    bpm_limit = fastest_playable_bpm(float(note.start) for note in sounding)
+    if any(_is_too_fast(mark, bpm_limit) for index in order for _, mark in measures[index].marks):
+        messages.append(f"The runs are too fast for that estimate, so {bpm_limit} BPM is used.")
+    bars = [WrittenBar(measure.length, _playable_marks(measure, bpm_limit)) for measure in measures]
+    opening_bpm = find_opening_bpm(order, bars)
+    if opening_bpm is None:
+        opening_bpm = DEFAULT_BPM
+        messages.append(f"No tempo mark was found, so {DEFAULT_BPM:g} BPM is used.")
+
+    lines = line_of_each_bar(order, bars)
+    marks = [
+        (start + offset, mark)
+        for start, index in zip(measure_starts, order)
+        for offset, mark in bars[index].marks
+    ]
+    swung_bars = [is_swung(lines[index], index) for index in order]
+    _apply_swing(sounding, swung_bars, measure_ends)
     sounding = _without_doubles(sounding)
-    tempo_marks = [item for item in marks if item[1].kind in TEMPO_KINDS]
     tempo_changes = _with_holds(
-        _tempo_changes(tempo_marks, time),
+        played_tempo(order, bars, lines, opening_bpm),
         _held_spans(marks, sounding, measure_ends),
     )
+    written_loudness = WrittenLoudness(lines)
+    loudness = [
+        max(
+            written_loudness.level_at(
+                order[note.repeat_index],
+                note.start - measure_starts[note.repeat_index],
+                head.staff,
+                head.is_accented,
+            )
+            for head in note.heads
+        )
+        for note in sounding
+    ]
     return Score(
         title,
-        tuple(_shape_notes(sounding, marks, tempo_changes)),
+        tuple(_shape_notes(sounding, loudness, tempo_changes)),
         tuple(tempo_changes),
         tuple(float(start) for start in measure_starts),
         tuple(messages),
         tuple(_pedal_spans(marks, time)),
     )
+
+
+def _playable_marks(measure: Measure, bpm_limit: int | None) -> list[TimedMark]:
+    return [
+        (
+            Fraction(0) if mark.kind in WHOLE_MEASURE_KINDS else offset,
+            replace(mark, quarter_bpm=bpm_limit) if _is_too_fast(mark, bpm_limit) else mark,
+        )
+        for offset, mark in measure.marks
+    ]
 
 
 def _is_too_fast(mark: Mark, bpm_limit: int | None) -> bool:
@@ -127,7 +143,7 @@ def _add_measure(
                 start,
                 placed.duration,
                 placed.midi_pitch,
-                head,
+                [head],
                 head.starts_tie,
                 head.is_slurred,
                 repeat_index,
@@ -137,11 +153,11 @@ def _add_measure(
 
 def _apply_swing(
     sounding: Sequence[SoundingNote],
-    marks: Sequence[tuple[Fraction, Mark]],
+    swung_bars: Sequence[bool],
     measure_ends: Sequence[Fraction],
 ) -> None:
     feel = SwingFeel(
-        marks,
+        swung_bars,
         measure_ends,
         (note.start for note in sounding if not note.head.is_grace),
     )
@@ -158,13 +174,17 @@ def _without_doubles(sounding: Sequence[SoundingNote]) -> list[SoundingNote]:
         note.start = max(note.start, Fraction(0))
         key = (note.start, note.midi_pitch)
         previous = longest.get(key)
-        if previous is None or note.duration > previous.duration:
+        if previous is None:
             longest[key] = note
+            continue
+        longer, shorter = (note, previous) if note.duration > previous.duration else (previous, note)
+        longer.heads.extend(shorter.heads)
+        longest[key] = longer
     return sorted(longest.values(), key=lambda note: (note.start, note.midi_pitch))
 
 
 def _held_spans(
-    marks: Sequence[tuple[Fraction, Mark]],
+    marks: Sequence[TimedMark],
     sounding: Sequence[SoundingNote],
     measure_ends: Sequence[Fraction],
 ) -> list[tuple[Fraction, Fraction]]:
@@ -209,18 +229,14 @@ def _bpm_at(changes: Sequence[TempoChange], beat: float) -> float:
 
 def _shape_notes(
     sounding: Sequence[SoundingNote],
-    marks: Sequence[tuple[Fraction, Mark]],
+    loudness: Sequence[int],
     tempo_changes: Sequence[TempoChange],
 ) -> list[Note]:
-    curves = {
-        staff: LoudnessCurve(marks, staff) for staff in {note.head.staff for note in sounding}
-    }
     delays = _arpeggio_delays(sounding, tempo_changes)
     notes: list[Note] = []
-    for note in sounding:
+    for note, level in zip(sounding, loudness):
         head = note.head
         delay = delays.get(id(note), Fraction(0))
-        loudness = curves[head.staff].level_at(note.start, head.is_accented)
         start = note.start + delay
         duration = note.duration - delay
         if head.is_staccato:
@@ -229,7 +245,7 @@ def _shape_notes(
         if head.has_trill and head.trill_semitones > 0:
             pitches = _trill(note, _bpm_at(tempo_changes, float(note.start)))
         notes.extend(
-            Note(float(begin), pitch, float(length), head.staff, loudness, note.is_slurred)
+            Note(float(begin), pitch, float(length), head.staff, level, note.is_slurred)
             for begin, pitch, length in pitches
         )
     return sorted(notes)
@@ -270,7 +286,7 @@ def _trill(note: SoundingNote, bpm: float) -> list[tuple[Fraction, int, Fraction
     ]
 
 
-def _pedal_spans(marks: Sequence[tuple[Fraction, Mark]], end: Fraction) -> list[PedalSpan]:
+def _pedal_spans(marks: Sequence[TimedMark], end: Fraction) -> list[PedalSpan]:
     order = {MarkKind.PEDAL_UP: 0, MarkKind.PEDAL_CONTINUES: 0, MarkKind.PEDAL_DOWN: 1}
     pedals = sorted(
         ((time, mark.kind) for time, mark in marks if mark.kind in order),
@@ -322,41 +338,3 @@ def _tied_predecessor(
         and start - LARGEST_TIE_GAP <= note.end <= start
     ]
     return max(waiting, key=lambda note: note.end, default=None)
-
-
-def _tempo_changes(marks: Sequence[tuple[Fraction, Mark]], end: Fraction) -> list[TempoChange]:
-    ordered = sorted(marks, key=lambda item: (item[0], item[1].kind is not MarkKind.RESTORE))
-    changes: dict[Fraction, float] = {}
-    steady_bpm = next(
-        (
-            mark.quarter_bpm
-            for _, mark in ordered
-            if mark.kind is MarkKind.TEMPO and mark.quarter_bpm is not None
-        ),
-        DEFAULT_BPM,
-    )
-    first_bpm = steady_bpm
-    changes[Fraction(0)] = first_bpm
-    current = steady_bpm
-    for index, (time, mark) in enumerate(ordered):
-        if mark.kind is MarkKind.TEMPO and mark.quarter_bpm is not None:
-            steady_bpm = current = mark.quarter_bpm
-            changes[time] = current
-        elif mark.kind is MarkKind.FIRST_TEMPO:
-            steady_bpm = current = first_bpm
-            changes[time] = current
-        elif mark.kind is MarkKind.RESTORE:
-            current = steady_bpm
-            changes[time] = current
-        else:
-            following = next((later for later, _ in ordered[index + 1 :] if later > time), end)
-            target = current * (
-                FINAL_SLOWDOWN if mark.kind is MarkKind.SLOW_DOWN else FINAL_SPEEDUP
-            )
-            span = min(following - time, LONGEST_TEMPO_RAMP)
-            steps = max(int(span / RAMP_STEP), 1)
-            for step in range(steps):
-                ratio = (step + 1) / steps
-                changes[time + step * RAMP_STEP] = round(current + (target - current) * ratio, 3)
-            current = target
-    return [TempoChange(float(time), bpm) for time, bpm in sorted(changes.items())]

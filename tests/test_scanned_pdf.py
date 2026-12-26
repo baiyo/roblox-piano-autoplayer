@@ -105,9 +105,9 @@ def test_reads_a_picture_page_by_page(
 ) -> None:
     arguments_seen: list[str] = []
 
-    def run_module(
+    def run_script(
         _engine: PictureEngine,
-        _module: str,
+        _script: Path,
         arguments: list[str],
         on_line: Callable[[str], None],
     ) -> None:
@@ -116,7 +116,7 @@ def test_reads_a_picture_page_by_page(
             on_line(line)
         Path(arguments[-1]).with_suffix(".musicxml").write_text(MUSICXML, encoding="utf-8")
 
-    monkeypatch.setattr(PictureEngine, "run_module", run_module)
+    monkeypatch.setattr(PictureEngine, "run_script", run_script)
     monkeypatch.setattr(scanned_pdf, "read_picture_tempo", lambda *_arguments: bpm)
     progress: list[str] = []
     score = PictureReader().read(scan, progress.append)
@@ -140,11 +140,11 @@ def test_reports_a_picture_without_music(
     monkeypatch: pytest.MonkeyPatch,
     error: ProgramError | None,
 ) -> None:
-    def run_module(*_arguments: object) -> None:
+    def run_script(*_arguments: object) -> None:
         if error is not None:
             raise error
 
-    monkeypatch.setattr(PictureEngine, "run_module", run_module)
+    monkeypatch.setattr(PictureEngine, "run_script", run_script)
     monkeypatch.setattr(scanned_pdf, "read_picture_tempo", lambda *_arguments: None)
     with pytest.raises(ScannedPdfError, match="No music could be read from My song.pdf"):
         PictureReader().read(scan, lambda _text: None)

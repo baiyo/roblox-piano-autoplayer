@@ -9,7 +9,7 @@ from fractions import Fraction
 from roblox_piano.recognition.beam_groups import beam_groups
 from roblox_piano.recognition.notation import Event
 
-SAME_COLUMN_WIDTH = 0.5
+CHORD_WIDTH = 0.5
 LARGEST_REST_GAP = 4.0
 LARGEST_REST_STEPS = 2.2
 LARGEST_LEADING_RESTS = 2
@@ -153,7 +153,7 @@ def _trailing_rest(
 def _columns(members: Sequence[Event], space: float) -> tuple[tuple[Event, ...], ...]:
     columns: list[list[Event]] = []
     for event in members:
-        if columns and event.x - columns[-1][0].x < SAME_COLUMN_WIDTH * space:
+        if columns and event.x - columns[-1][0].x < CHORD_WIDTH * space:
             columns[-1].append(event)
         else:
             columns.append([event])

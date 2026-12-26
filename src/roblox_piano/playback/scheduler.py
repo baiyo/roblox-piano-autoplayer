@@ -71,13 +71,16 @@ def _sounding_end_beat(note: Note, pedal_spans: Sequence[PedalSpan]) -> float:
 
 
 def _merge_unisons(strokes: list[_TimedStroke]) -> list[_TimedStroke]:
-    longest: dict[tuple[float, int], _TimedStroke] = {}
+    merged: dict[tuple[float, int], _TimedStroke] = {}
     for stroke in strokes:
         identity = (stroke.start_seconds, stroke.midi_pitch)
-        existing = longest.get(identity)
-        if existing is None or stroke.end_seconds > existing.end_seconds:
-            longest[identity] = stroke
-    return sorted(longest.values(), key=lambda item: (item.start_seconds, item.midi_pitch))
+        existing = merged.get(identity, stroke)
+        merged[identity] = replace(
+            existing,
+            end_seconds=max(existing.end_seconds, stroke.end_seconds),
+            loudness=max(existing.loudness, stroke.loudness),
+        )
+    return sorted(merged.values(), key=lambda item: (item.start_seconds, item.midi_pitch))
 
 
 def _separate_strikes(strokes: list[_TimedStroke]) -> list[_TimedStroke]:

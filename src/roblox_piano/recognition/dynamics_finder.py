@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from roblox_piano.recognition.expression_area import ExpressionArea, Line
 from roblox_piano.recognition.geometry import Box, merge_boxes
+from roblox_piano.recognition.loudness import dynamic_marks
 from roblox_piano.recognition.notation import MarkKind
 from roblox_piano.recognition.page_shapes import Shape
 
@@ -25,27 +26,6 @@ DYNAMIC_LETTERS = {
     "dynamicFF": "ff",
     "dynamicFFF": "fff",
 }
-DYNAMIC_LOUDNESS = {
-    "ppp": 16,
-    "pp": 33,
-    "p": 49,
-    "mp": 64,
-    "mf": 80,
-    "f": 96,
-    "ff": 112,
-    "fff": 126,
-}
-STRONG_ACCENTS = {
-    "sf": 112,
-    "sfz": 112,
-    "fz": 112,
-    "sffz": 126,
-    "rf": 112,
-    "rfz": 112,
-    "fp": 96,
-    "sfp": 112,
-}
-SOFT_AFTER_ACCENT = frozenset({"fp", "sfp"})
 
 
 class DynamicsFinder:
@@ -75,20 +55,15 @@ class DynamicsFinder:
             text = "".join(letter for letter, _ in word)
             shapes = [shape for _, shape in word]
             box = merge_boxes([shape.box for shape in shapes])
-            is_known = text in DYNAMIC_LOUDNESS or text in STRONG_ACCENTS
-            if is_known and not self._is_inside_text(box, shapes):
+            if dynamic_marks(text) and not self._is_inside_text(box, shapes):
                 self._area.use(shapes)
                 found.append((text, box))
         boxes = [box for _, box in found]
         for text, box in found:
             staff = self._marked_staff(box, boxes)
             x = self._area.x_at_event(self._area.nearest_event(box.center_x, self._area.note_events))
-            if text in DYNAMIC_LOUDNESS:
-                self._area.add_mark(x, MarkKind.DYNAMIC, staff, DYNAMIC_LOUDNESS[text])
-                continue
-            self._area.add_mark(x, MarkKind.STRONG_ACCENT, staff, STRONG_ACCENTS[text])
-            if text in SOFT_AFTER_ACCENT:
-                self._area.add_mark(x, MarkKind.DYNAMIC, staff, DYNAMIC_LOUDNESS["p"])
+            for kind, loudness in dynamic_marks(text):
+                self._area.add_mark(x, kind, staff, loudness)
 
     def find_hairpins(self) -> None:
         candidates = sorted(

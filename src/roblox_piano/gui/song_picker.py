@@ -410,14 +410,20 @@ class SongPicker:
 
     def _run_actions(self) -> None:
         try:
-            while True:
-                self._actions.get_nowait()()
-        except Empty:
-            pass
-        self._transposition.set(f"{self._piano.wanted_transposition:+d}")
-        if self._session is not None:
-            self._timeline.show_position(self._session.position_seconds)
-        self._root.after(MESSAGE_POLL_MILLISECONDS, self._run_actions)
+            self._run_queued_actions()
+            self._transposition.set(f"{self._piano.wanted_transposition:+d}")
+            if self._session is not None:
+                self._timeline.show_position(self._session.position_seconds)
+        finally:
+            self._root.after(MESSAGE_POLL_MILLISECONDS, self._run_actions)
+
+    def _run_queued_actions(self) -> None:
+        while True:
+            try:
+                action = self._actions.get_nowait()
+            except Empty:
+                return
+            action()
 
     def _close_session(self) -> None:
         if self._session is not None:

@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import pytest
 
+from roblox_piano.recognition.beam_blocks import _place_blocks
 from roblox_piano.recognition.dot_counter import DotCounter
 from roblox_piano.recognition.geometry import Box, bounding_box
 from roblox_piano.recognition.glyph_classifier import GlyphMatch, classify_music_glyph
@@ -25,6 +26,7 @@ from roblox_piano.recognition.signature_finder import SignatureFinder
 from roblox_piano.recognition.staves import Staff, System
 from roblox_piano.recognition.system_shapes import Glyph, SystemLimits, SystemShapes
 from roblox_piano.recognition.tie_finder import TieFinder
+from roblox_piano.recognition.written_lengths import WrittenLengths
 
 EIGHTH = Fraction(1, 2)
 SIXTEENTH = Fraction(1, 4)
@@ -164,12 +166,12 @@ def test_notes_in_one_bracket_follow_each_other_despite_a_close_column() -> None
     lower_rest = Event(0.0, 1, Fraction(3, 4), ())
     lower = make_event(7.6, Fraction(3, 4), 1)
     events = [lead, *run, last, lower_rest, lower]
-    timer = MeasureTimer(events, [Tuplet(0, 0.0, 9.0, 5)], Fraction(2), 1.0, False)
+    written = WrittenLengths([Tuplet(0, 0.0, 9.0, 5)], 1.0)
 
-    starts, _ = timer._place_blocks(events, timer._duration_choices(events)[0])
+    times, _ = _place_blocks(events, written.labelled(events), written, 1.0)
 
-    assert starts[id(last)] == Fraction(4, 5)
-    assert starts[id(lower)] == Fraction(3, 4)
+    assert times.starts[id(last)] == Fraction(4, 5)
+    assert times.starts[id(lower)] == Fraction(3, 4)
 
 
 def test_unmarked_triplets_are_spread_between_steady_notes() -> None:

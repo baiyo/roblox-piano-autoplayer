@@ -7,12 +7,11 @@ from fractions import Fraction
 from itertools import product
 
 from roblox_piano.recognition.beam_groups import beam_groups
+from roblox_piano.recognition.columns import COLUMN_WIDTH, SHARED_COLUMN_WIDTH
 from roblox_piano.recognition.notation import Event, StemDirection
+from roblox_piano.recognition.written_lengths import TRIPLET
 
-SAME_COLUMN_WIDTH = 0.9
-SHARED_COLUMN_WIDTH = 1.8
 LARGEST_TRIPLET_SEARCH = 6
-TRIPLET = Fraction(2, 3)
 TRIPLET_GROUP_SIZES = (3, 6)
 
 Times = dict[int, Fraction]
@@ -88,7 +87,7 @@ def _follow(
     time = Fraction(0)
     column: list[Event] = []
     for event in sorted(voice, key=lambda item: item.x):
-        if column and event.x - column[0].x >= SAME_COLUMN_WIDTH * space:
+        if column and event.x - column[0].x >= COLUMN_WIDTH * space:
             time += lengths[id(column[0])]
             column = []
         if column and lengths[id(event)] != lengths[id(column[0])]:

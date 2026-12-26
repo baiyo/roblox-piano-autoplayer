@@ -4,10 +4,29 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import takewhile
+from typing import Protocol
 
-from roblox_piano.recognition.notation import Measure, NavigationKind
+from roblox_piano.recognition.notation import NavigationKind
 
 LONGEST_PLAYTHROUGH = 5000
+
+
+class RoutedMeasure(Protocol):
+    @property
+    def starts_repeat(self) -> bool: ...
+
+    @property
+    def ends_repeat(self) -> bool: ...
+
+    @property
+    def repeat_times(self) -> int: ...
+
+    @property
+    def passes(self) -> frozenset[int]: ...
+
+    @property
+    def navigation(self) -> frozenset[NavigationKind]: ...
 
 
 @dataclass(frozen=True)
@@ -20,7 +39,7 @@ class Jump:
     coda: int | None
 
 
-def playing_order(measures: Sequence[Measure]) -> list[int]:
+def playing_order(measures: Sequence[RoutedMeasure]) -> list[int]:
     jump = _find_jump(measures)
     if jump is None:
         return _order_with_repeats(measures)
@@ -31,7 +50,7 @@ def playing_order(measures: Sequence[Measure]) -> list[int]:
     return order
 
 
-def _find_jump(measures: Sequence[Measure]) -> Jump | None:
+def _find_jump(measures: Sequence[RoutedMeasure]) -> Jump | None:
     leaves = _bars_with(measures, NavigationKind.DAL_SEGNO, NavigationKind.DA_CAPO)
     if not leaves:
         return None
@@ -55,7 +74,7 @@ def _find_jump(measures: Sequence[Measure]) -> Jump | None:
     return Jump(last, target, endings[0] + 1 if endings else len(measures), None)
 
 
-def _bars_with(measures: Sequence[Measure], *kinds: NavigationKind) -> list[int]:
+def _bars_with(measures: Sequence[RoutedMeasure], *kinds: NavigationKind) -> list[int]:
     return [
         index
         for index, measure in enumerate(measures)
@@ -63,17 +82,17 @@ def _bars_with(measures: Sequence[Measure], *kinds: NavigationKind) -> list[int]
     ]
 
 
-def _order_after_jump(measures: Sequence[Measure], section: range) -> list[int]:
+def _order_after_jump(measures: Sequence[RoutedMeasure], section: range) -> list[int]:
     return [index for index in section if not _has_later_ending(measures, index)]
 
 
-def _has_later_ending(measures: Sequence[Measure], index: int) -> bool:
+def _has_later_ending(measures: Sequence[RoutedMeasure], index: int) -> bool:
     passes = measures[index].passes
     following = next((item.passes for item in measures[index:] if item.passes != passes), None)
     return bool(passes) and bool(following)
 
 
-def _order_with_repeats(measures: Sequence[Measure]) -> list[int]:
+def _order_with_repeats(measures: Sequence[RoutedMeasure]) -> list[int]:
     order: list[int] = []
     index = 0
     section_start = 0
@@ -81,23 +100,37 @@ def _order_with_repeats(measures: Sequence[Measure]) -> list[int]:
     finished: set[int] = set()
     while index < len(measures) and len(order) < LONGEST_PLAYTHROUGH:
         measure = measures[index]
-        if measure.starts_repeat and index != section_start:
-            section_start = index
-            current_pass = 1
-        elif not measure.passes and index > 0 and index - 1 in finished:
+        follows_a_section = not measure.passes and index - 1 in finished
+        if index != section_start and (measure.starts_repeat or follows_a_section):
             section_start = index
             current_pass = 1
         if measure.passes and current_pass not in measure.passes:
             index += 1
             continue
         order.append(index)
-        if measure.ends_repeat and index not in finished:
-            total_passes = max(measure.passes, default=1) + 1
-            if current_pass < total_passes:
-                current_pass += 1
-                if current_pass == total_passes:
-                    finished.add(index)
+        if measure.ends_repeat:
+            goes_back = _goes_back(measures, index, current_pass)
+            current_pass += goes_back
+            if not goes_back or not _goes_back(measures, index, current_pass):
+                finished.add(index)
+            if goes_back:
                 index = section_start
                 continue
         index += 1
     return order
+
+
+def _goes_back(measures: Sequence[RoutedMeasure], index: int, current_pass: int) -> bool:
+    if current_pass < measures[index].repeat_times:
+        return True
+    endings = _neighbouring_endings(measures, index)
+    if any(current_pass + 1 in passes for passes in endings):
+        return True
+    is_only_ending = len(endings) == 1
+    return is_only_ending and current_pass in measures[index].passes
+
+
+def _neighbouring_endings(measures: Sequence[RoutedMeasure], index: int) -> set[frozenset[int]]:
+    before = takewhile(bool, (measure.passes for measure in reversed(measures[: index + 1])))
+    after = takewhile(bool, (measure.passes for measure in measures[index + 1 :]))
+    return {*before, *after} if measures[index].passes else set()

@@ -115,3 +115,40 @@ def test_written_out_bar_keeps_its_plain_lengths() -> None:
     timing = solve(events, 4)
 
     assert starts_of(timing, events) == [Fraction(index, 4) for index in range(16)]
+
+
+def test_run_that_does_not_fill_the_bar_is_reported() -> None:
+    events = [note(0.0, Fraction(4), stem=StemDirection.NONE), note(1.2, Fraction(6), 1)]
+
+    timing = solve(events, 4)
+
+    assert timing.length != 4
+    assert any("time signature" in warning for warning in timing.warnings)
+
+
+def test_run_with_a_guessed_start_is_reported() -> None:
+    down = StemDirection.DOWN
+    events = [
+        note(0.0, Fraction(3, 2), stem=down),
+        note(4.6, EIGHTH, stem=down),
+        note(7.1, Fraction(3, 4), beam=2, stem=down),
+        note(10.2, Fraction(3, 4), beam=2, stem=down),
+        note(11.2, Fraction(1), 1, stem=down),
+        note(13.3, EIGHTH, beam=2, stem=down),
+    ]
+
+    assert any("best guess" in warning for warning in solve(events, 6).warnings)
+
+
+def test_run_shared_by_two_staves_is_not_reported_when_one_staff_stops_early() -> None:
+    staves = (0, 1, 1, 0, 1, 0)
+    events = [
+        note((2 * pair + index) * STEP, SIXTEENTH, staff, pair)
+        for pair, staff in enumerate(staves)
+        for index in range(2)
+    ]
+
+    timing = solve(events, 3)
+
+    assert starts_of(timing, events) == [Fraction(index, 4) for index in range(12)]
+    assert timing.warnings == ()

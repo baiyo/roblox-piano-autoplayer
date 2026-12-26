@@ -84,3 +84,31 @@ def test_sign_beside_words_is_not_a_second_mark() -> None:
     beside = NavigationMark(NavigationKind.CODA, Box(35.0, -2.0, 45.0, 10.0))
     alone = NavigationMark(NavigationKind.CODA, Box(300.0, -2.0, 310.0, 10.0))
     assert join_words_and_signs([word], [beside, alone], 5.0) == [word, alone]
+
+
+@pytest.mark.parametrize(
+    ("endings", "order"),
+    [
+        ([{1}], [0, 1, 0, 2]),
+        ([{1}, {2}], [0, 1, 0, 2, 3]),
+        ([{1}, {2}, {3}], [0, 1, 0, 2, 0, 3, 4]),
+        ([{1, 2}, {3}], [0, 1, 0, 1, 0, 2, 3]),
+        ([{1, 3}, {2}], [0, 1, 0, 2, 0, 1, 3]),
+        ([{1, 2}], [0, 1, 0, 1, 0, 2]),
+    ],
+)
+def test_endings_that_all_close_with_a_repeat_sign(endings: list[set[int]], order: list[int]) -> None:
+    measures = make_measures(len(endings) + 2, {})
+    for measure, passes in zip(measures[1:], endings):
+        measure.passes = frozenset(passes)
+        measure.ends_repeat = True
+    assert playing_order(measures) == order
+
+
+def test_a_new_section_starts_after_an_ending_that_closes_with_a_repeat_sign() -> None:
+    measures = make_measures(5, {})
+    for index, passes in ((1, {1}), (2, {2})):
+        measures[index].passes = frozenset(passes)
+        measures[index].ends_repeat = True
+    measures[3].ends_repeat = True
+    assert playing_order(measures) == [0, 1, 0, 2, 3, 3, 4]

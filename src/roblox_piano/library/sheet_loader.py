@@ -8,7 +8,11 @@ from pathlib import Path
 from threading import Lock
 
 from roblox_piano.library.score_cache import ScoreCache
-from roblox_piano.recognition.errors import ScannedPdfError, UnsupportedSheetError
+from roblox_piano.recognition.errors import (
+    ScannedPdfError,
+    UnreadablePdfError,
+    UnsupportedSheetError,
+)
 from roblox_piano.recognition.scanned_pdf import PICTURE_READER_VERSION, PictureReader
 from roblox_piano.recognition.vector_pdf import read_vector_pdf
 from roblox_piano.score.model import Score
@@ -42,7 +46,13 @@ class SheetLoader:
                 return load_score(path)
             if suffix in MUSICXML_SUFFIXES:
                 return read_musicxml(path)
-        except (ScannedPdfError, MusicXmlError, ScoreFormatError, OSError) as error:
+        except (
+            ScannedPdfError,
+            UnreadablePdfError,
+            MusicXmlError,
+            ScoreFormatError,
+            OSError,
+        ) as error:
             raise SheetError(str(error)) from error
         raise SheetError("Give me a sheet music .pdf, a MusicXML file or a converted .json song.")
 

@@ -128,3 +128,9 @@ def test_empty_opening_bars_are_skipped_but_a_pickup_is_kept() -> None:
     schedule = build_schedule(score, load_key_map())
     presses = [event.time_seconds for event in schedule.events if event.action is KeyAction.PRESS]
     assert presses == [1.0, 4.0]
+
+
+def test_doubled_note_keeps_the_longest_hold_and_the_loudest_strike() -> None:
+    score = make_score(Note(0, 60, 2, loudness=33), Note(0, 60, 1, staff=1, loudness=112))
+    schedule = build_schedule(score, KEY_MAP)
+    assert [(event.time_seconds, event.loudness) for event in schedule.events] == [(0, 112), (2, 112)]

@@ -187,6 +187,10 @@ def test_slur_flag_reaches_the_note() -> None:
         ("decresc.", MarkKind.SOFTER_TEXT),
         ("Swing", MarkKind.SWING),
         ("straight", MarkKind.STRAIGHT),
+        ("Tempo", MarkKind.RESTORE),
+        ("?empo", MarkKind.RESTORE),
+        ("a tempo", MarkKind.RESTORE),
+        ("Tempo I", MarkKind.FIRST_TEMPO),
     ],
 )
 def test_words_are_understood(text: str, kind: MarkKind) -> None:

@@ -8,6 +8,9 @@ from roblox_piano.recognition.geometry import Box
 from roblox_piano.recognition.notation import OctaveShift
 from roblox_piano.recognition.system_shapes import SystemShapes
 
+NUMBER_GAP = 0.6
+BAR_NUMBER_REACH = 2.0
+
 
 class OctaveShiftFinder:
     def __init__(self, page: SystemShapes) -> None:
@@ -20,6 +23,8 @@ class OctaveShiftFinder:
             start = box.x0 if digit == 8 else self._fifteen_start(box, digits)
             line_end = self._dashed_line_end(box)
             if digit not in (5, 8) or start is None or line_end is None:
+                continue
+            if self._is_bar_number(start) or self._is_in_longer_number(box, start, digits):
                 continue
             end, line_y = line_end
             is_above = self._line_faces_down(box, end, line_y)
@@ -42,6 +47,27 @@ class OctaveShiftFinder:
                 and 0 < five.center_x - box.center_x < 1.5 * self._space
             ),
             None,
+        )
+
+    def _is_bar_number(self, start: float) -> bool:
+        """A bar number sits at the left edge of the staff, before the clef ends."""
+        left_edge = min(staff.x0 for staff in self._page.system.staves)
+        return start - left_edge < BAR_NUMBER_REACH * self._space
+
+    def _is_in_longer_number(
+        self,
+        digit: Box,
+        start: float,
+        digits: Sequence[tuple[Box, int]],
+    ) -> bool:
+        """A year such as 1811-1886 also puts an 8 in front of a dash."""
+        return any(
+            abs(box.center_y - digit.center_y) < 0.5 * self._space
+            and (
+                0 <= start - box.x1 < NUMBER_GAP * self._space
+                or 0 <= box.x0 - digit.x1 < NUMBER_GAP * self._space
+            )
+            for box, _ in digits
         )
 
     def _shifted_staff(self, digit: Box, is_above: bool | None) -> int | None:

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from roblox_piano.recognition.beam_shapes import Stem, beam_height, is_beam_stroke
 from roblox_piano.recognition.notation import Barline, NoteHead, StemDirection
 from roblox_piano.recognition.page_shapes import Shape
+from roblox_piano.recognition.pedal_hooks import is_pedal_hook
 from roblox_piano.recognition.stem_owners import drop_neighbour_heads
 from roblox_piano.recognition.system_shapes import SystemShapes
 
@@ -18,8 +19,11 @@ class StemFinder:
 
     def find_stems(self, heads: Sequence[NoteHead], barlines: Sequence[Barline]) -> list[Stem]:
         stems: list[Stem] = []
+        floor = self._page.system.staves[-1].bottom
         for line in self._page.lines.vertical:
             if line.height < 1.2 * self._space or line.width > 0.4 * self._space:
+                continue
+            if is_pedal_hook(line, self._page.lines.horizontal, floor, self._space):
                 continue
             attached = tuple(head for head in heads if self._page.touches(head.box, line))
             if not attached:

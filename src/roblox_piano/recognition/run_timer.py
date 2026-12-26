@@ -8,10 +8,14 @@ from fractions import Fraction
 from itertools import product
 
 from roblox_piano.recognition.beam_runs import BeamRun, find_beam_runs
+from roblox_piano.recognition.columns import (
+    COLUMN_WIDTH,
+    DISPLACED_COLUMN_WIDTH,
+    SHARED_COLUMN_WIDTH,
+)
 from roblox_piano.recognition.notation import Event, StemDirection
+from roblox_piano.recognition.written_lengths import TRIPLET
 
-COLUMN_WIDTH = 0.9
-SHARED_COLUMN_WIDTH = 1.8
 MISALIGNED_WIDTH = 0.5
 SMALLEST_TUPLET = 3
 LARGEST_BEAT_DIVISION = 2
@@ -26,10 +30,8 @@ TUPLET_LENGTHS = (
     Fraction(4),
 )
 LARGEST_SEARCH = 1500
-DISPLACED_COLUMN_WIDTH = 1.9
 LARGEST_SLIP = Fraction(1, 8)
 LARGEST_SOFT_FAULTS = 2
-TRIPLET = Fraction(2, 3)
 
 Signature = tuple[Fraction, int, int, bool]
 
@@ -50,6 +52,7 @@ class RunTiming:
     soft_faults: int
     off_beat_runs: int
     squeezed_runs: int
+    has_guessed_start: bool
 
     @property
     def cost(self) -> tuple[int, int, int, int]:
@@ -69,6 +72,7 @@ class RunTimer:
         self._durations = durations
         self._space = space
         self._runs = find_beam_runs(self._events, space)
+        self._openings = _first_events(self._events)
 
     def solve(self, length: Fraction | None) -> RunTiming | None:
         shapes = {self._signature(run): self._shapes(run) for run in self._runs}
@@ -136,7 +140,7 @@ class RunTimer:
         starts: dict[int, Fraction] = {}
         durations = dict(self._durations)
         placed: list[Event] = []
-        hard = soft = off_beat = squeezed = 0
+        hard = soft = guessed = off_beat = squeezed = 0
         runs: list[tuple[BeamRun, Fraction]] = []
         absorbed: set[int] = set()
         for run in self._runs:
@@ -149,9 +153,10 @@ class RunTimer:
         for run, ratio in sorted(runs, key=lambda item: (item[0].x, -len(item[0].columns))):
             if len(run.columns) == 1 and id(run.columns[0][0]) in absorbed:
                 continue
-            start, faults = self._start_of(run, placed, starts, durations)
+            start, overlaps, guesses = self._start_of(run, placed, starts, durations)
             hard += start is None
-            soft += faults
+            soft += overlaps
+            guessed += guesses
             time = start if start is not None else max(starts.values(), default=Fraction(0))
             for column in run.columns:
                 for event in column:
@@ -162,7 +167,8 @@ class RunTimer:
             if ratio != 1:
                 off_beat += time.denominator > LARGEST_BEAT_DIVISION
         hard += self._order_faults(starts)
-        soft += self._misalignments(starts)
+        guessed += self._misalignments(starts)
+        soft += guessed
         if length is not None:
             endings = self._endings(starts, durations)
             gaps = [length - ending for ending in endings]
@@ -170,7 +176,16 @@ class RunTimer:
             hard += all(abs(gap) > LARGEST_SLIP for gap in gaps)
             soft += sum(gap > LARGEST_SLIP for gap in gaps)
         end = max((starts[key] + durations[key] for key in starts), default=Fraction(0))
-        return RunTiming(starts, durations, length or end, hard, soft, off_beat, squeezed)
+        return RunTiming(
+            starts,
+            durations,
+            length or end,
+            hard,
+            soft,
+            off_beat,
+            squeezed,
+            guessed > 0,
+        )
 
     def _start_of(
         self,
@@ -178,10 +193,11 @@ class RunTimer:
         placed: Sequence[Event],
         starts: Mapping[int, Fraction],
         durations: Mapping[int, Fraction],
-    ) -> tuple[Fraction | None, int]:
+    ) -> tuple[Fraction | None, int, int]:
+        """Return the start, how often it cuts a voice short, and how often it is only a guess."""
         first = run.columns[0][0]
         if not placed:
-            return Fraction(0), 0
+            return Fraction(0), 0, 0
         reach = COLUMN_WIDTH * self._space
         same_voice = [
             event
@@ -200,8 +216,8 @@ class RunTimer:
             )
             start = starts[id(nearest)]
             if voice_end is not None and 0 < abs(voice_end - start) <= LARGEST_SLIP:
-                return voice_end, 0
-            return start, int(voice_end is not None and voice_end > start)
+                return voice_end, 0, 0
+            return start, int(voice_end is not None and voice_end > start), 0
         margin = 0.0 if first.heads else SHARED_COLUMN_WIDTH * self._space
         lower = max(
             (starts[id(event)] for event in placed if event.x < first.x - margin),
@@ -216,7 +232,7 @@ class RunTimer:
             and (upper is None or starts[id(event)] + durations[id(event)] < upper)
         ]
         if not choices:
-            return self._between(first, placed, starts), 1
+            return self._between(first, placed, starts), 0, 1
         best = max(
             choices,
             key=lambda event: (
@@ -227,7 +243,7 @@ class RunTimer:
                 event.x,
             ),
         )
-        return starts[id(best)] + durations[id(best)], 0
+        return starts[id(best)] + durations[id(best)], 0, 0
 
     def _between(
         self,
@@ -255,7 +271,11 @@ class RunTimer:
             StemDirection.UP,
             StemDirection.DOWN,
         }
-        return distance < (DISPLACED_COLUMN_WIDTH if is_displaced else COLUMN_WIDTH)
+        is_opening = {id(event), id(other)} <= self._openings and bool(event.heads) != bool(
+            other.heads
+        )
+        is_loose = is_displaced or is_opening
+        return distance < (DISPLACED_COLUMN_WIDTH if is_loose else COLUMN_WIDTH)
 
     def _order_faults(self, starts: Mapping[int, Fraction]) -> int:
         ordered = sorted(
@@ -296,3 +316,10 @@ class RunTimer:
             for staff in staves:
                 endings[staff] = max(endings.get(staff, Fraction(0)), end)
         return list(endings.values())
+
+
+def _first_events(events: Sequence[Event]) -> set[int]:
+    first_by_staff: dict[int, Event] = {}
+    for event in sorted(events, key=lambda item: item.x):
+        first_by_staff.setdefault(event.staff, event)
+    return {id(event) for event in first_by_staff.values()}

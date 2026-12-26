@@ -43,17 +43,14 @@ class PictureEngine:
                 f"then pick the song again. ({error})"
             ) from error
 
-    def run_module(
+    def run_script(
         self,
-        module: str,
+        script: Path,
         arguments: Sequence[str | Path],
-        on_line: Callable[[str], None],
-    ) -> None:
-        command = [*self._python(), "-m", module, *arguments]
-        self._runner.run(command, STEP_TIMEOUT_SECONDS, on_line)
-
-    def run_script(self, script: Path, arguments: Sequence[str | Path]) -> list[str]:
-        return self._runner.run([*self._python(), script, *arguments], STEP_TIMEOUT_SECONDS)
+        on_line: Callable[[str], None] = lambda _line: None,
+    ) -> list[str]:
+        command = [*self._python(), script, *arguments]
+        return self._runner.run(command, STEP_TIMEOUT_SECONDS, on_line)
 
     def _is_installed(self) -> bool:
         try:

@@ -196,5 +196,6 @@ class Measure:
     marks: list[tuple[Fraction, Mark]] = field(default_factory=list)
     starts_repeat: bool = False
     ends_repeat: bool = False
+    repeat_times: int = 2
     passes: frozenset[int] = frozenset()
     navigation: frozenset[NavigationKind] = frozenset()

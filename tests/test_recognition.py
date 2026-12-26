@@ -8,7 +8,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from roblox_piano.recognition.errors import UnsupportedSheetError
+from roblox_piano.recognition.errors import UnreadablePdfError, UnsupportedSheetError
 from roblox_piano.recognition.geometry import Box
 from roblox_piano.recognition.notation import (
     Accidental,
@@ -171,8 +171,15 @@ def test_missing_tempo_is_reported() -> None:
     assert any("tempo" in warning for warning in score.warnings)
 
 
-@pytest.mark.parametrize("has_picture", [False, True])
-def test_pdf_without_drawn_music_is_rejected(tmp_path: Path, has_picture: bool) -> None:
+@pytest.mark.parametrize(
+    ("has_picture", "error"),
+    [(False, UnreadablePdfError), (True, UnsupportedSheetError)],
+)
+def test_pdf_without_drawn_music_is_rejected(
+    tmp_path: Path,
+    has_picture: bool,
+    error: type[Exception],
+) -> None:
     path = tmp_path / "sheet.pdf"
     with pymupdf.open() as document:
         page = document.new_page()
@@ -182,7 +189,7 @@ def test_pdf_without_drawn_music_is_rejected(tmp_path: Path, has_picture: bool) 
             page.insert_image(page.rect, pixmap=pixels)
         document.save(path)
 
-    with pytest.raises(UnsupportedSheetError):
+    with pytest.raises(error):
         read_vector_pdf(path)
 
 
@@ -190,5 +197,5 @@ def test_file_that_is_not_a_pdf_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "sheet.pdf"
     path.write_bytes(b"not a pdf")
 
-    with pytest.raises(UnsupportedSheetError):
+    with pytest.raises(UnreadablePdfError):
         read_vector_pdf(path)

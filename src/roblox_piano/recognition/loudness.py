@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
 from roblox_piano.recognition.notation import Mark, MarkKind
+from roblox_piano.recognition.written_line import TimedMark, WrittenLine
 from roblox_piano.score.model import DEFAULT_LOUDNESS
 
 LOUDEST = 126
@@ -25,12 +26,42 @@ DIRECTIONS = {
     MarkKind.SOFTER_TEXT: -1,
 }
 TEXT_KINDS = frozenset({MarkKind.LOUDER_TEXT, MarkKind.SOFTER_TEXT})
+DYNAMIC_LOUDNESS = {
+    "ppp": 16,
+    "pp": 33,
+    "p": 49,
+    "mp": 64,
+    "mf": 80,
+    "f": 96,
+    "ff": 112,
+    "fff": 126,
+}
+STRONG_ACCENTS = {
+    "sf": 112,
+    "sfz": 112,
+    "fz": 112,
+    "sffz": 126,
+    "rf": 112,
+    "rfz": 112,
+    "fp": 96,
+    "sfp": 112,
+}
+SOFT_AFTER_ACCENT = frozenset({"fp", "sfp"})
 MARK_ORDER = {
     MarkKind.LOUDNESS_CHANGE_END: 0,
     MarkKind.DYNAMIC: 1,
 }
 
-TimedMark = tuple[Fraction, Mark]
+
+def dynamic_marks(text: str) -> list[tuple[MarkKind, int]]:
+    if text in DYNAMIC_LOUDNESS:
+        return [(MarkKind.DYNAMIC, DYNAMIC_LOUDNESS[text])]
+    if text not in STRONG_ACCENTS:
+        return []
+    accent = (MarkKind.STRONG_ACCENT, STRONG_ACCENTS[text])
+    if text in SOFT_AFTER_ACCENT:
+        return [accent, (MarkKind.DYNAMIC, DYNAMIC_LOUDNESS["p"])]
+    return [accent]
 
 
 @dataclass(frozen=True)
@@ -130,3 +161,15 @@ class LoudnessCurve:
                     return mark.loudness
                 break
         return min(max(level + direction * LOUDNESS_STEP, QUIETEST), LOUDEST)
+
+
+class WrittenLoudness:
+    def __init__(self, lines: Mapping[int, WrittenLine]) -> None:
+        self._lines = lines
+        self._curves: dict[tuple[WrittenLine, int], LoudnessCurve] = {}
+
+    def level_at(self, bar: int, offset: Fraction, staff: int, is_accented: bool) -> int:
+        line = self._lines[bar]
+        if (line, staff) not in self._curves:
+            self._curves[line, staff] = LoudnessCurve(line.marks, staff)
+        return self._curves[line, staff].level_at(line.starts[bar] + offset, is_accented)
