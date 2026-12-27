@@ -9,8 +9,8 @@ name = "roblox-piano-autoplayer"
 version = "0.1.0"
 description = "Turn a sheet music PDF into key presses on a Roblox piano."
 readme = "README.md"
-license = "LicenseRef-PerryLink-AGPLNC-1.0"
-license-files = ["LICENSE", "NOTICE", "licenses/*.txt"]
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "licenses/*.txt"]
 requires-python = ">=3.10"
 dependencies = [
     "pymupdf>=1.24",

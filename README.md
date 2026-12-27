@@ -95,8 +95,7 @@ The PDF reader recognises symbols using shapes measured from the Bravura, Leland
 
 ## License
 
-The original project code is licensed under PerryLink AGPLNC-1.0.
-See [LICENSE](LICENSE) for the terms and [NOTICE](NOTICE) for attribution.
+The project is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
 PyMuPDF is a separately installed dependency under its [own licensing terms](https://pymupdf.io/licensing).
 Third-party font notices are in [licenses](licenses/).
