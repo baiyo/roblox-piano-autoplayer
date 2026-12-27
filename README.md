@@ -92,3 +92,11 @@ Run these with `.venv\Scripts\python -m roblox_piano`:
 ## Credits
 
 The PDF reader recognises symbols using shapes measured from the Bravura, Leland, Finale Maestro, Edwin, Emmentaler and Liberation Serif fonts. Their licences are in `licenses`.
+
+## License
+
+The original project code is licensed under PerryLink AGPLNC-1.0.
+See [LICENSE](LICENSE) for the terms and [NOTICE](NOTICE) for attribution.
+
+PyMuPDF is a separately installed dependency under its [own licensing terms](https://pymupdf.io/licensing).
+Third-party font notices are in [licenses](licenses/).
