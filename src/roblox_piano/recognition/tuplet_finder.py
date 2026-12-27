@@ -7,11 +7,13 @@ from fractions import Fraction
 
 from roblox_piano.recognition.beam_shapes import Stem, beam_height
 from roblox_piano.recognition.geometry import Box, polygon_area
+from roblox_piano.recognition.loose_digits import join_digits
 from roblox_piano.recognition.notation import Event, Tuplet
 from roblox_piano.recognition.page_shapes import Shape
 from roblox_piano.recognition.system_shapes import SystemShapes
 
-BEAMED_UNITS = (1, 2, 4, 8, 16)
+BEAMED_UNITS = (1, 2, 4, 8, 16, 32)
+TUPLET_COUNTS = frozenset({2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15})
 
 
 class TupletFinder:
@@ -27,8 +29,8 @@ class TupletFinder:
         events: Sequence[Event],
     ) -> list[Tuplet]:
         tuplets: list[Tuplet] = []
-        for box, count in digits:
-            if count not in (2, 3, 4, 5, 6, 7, 9):
+        for box, count in join_digits(digits, self._space):
+            if count not in TUPLET_COUNTS:
                 continue
             bracket = self._tuplet_bracket(box)
             if bracket is not None:
@@ -84,7 +86,8 @@ class TupletFinder:
         count: int,
         members: Sequence[Event],
     ) -> list[Event] | None:
-        choices: list[tuple[float, list[Event]]] = []
+        even: list[tuple[float, list[Event]]] = []
+        uneven: list[tuple[float, list[Event]]] = []
         for first in range(len(members)):
             for last in range(first + 1, len(members)):
                 run = list(members[first : last + 1])
@@ -93,7 +96,9 @@ class TupletFinder:
                 distance = abs(middle - digit.center_x)
                 is_whole = unit.numerator == 1 and unit.denominator in BEAMED_UNITS
                 if is_whole and distance < 1.3 * self._space:
-                    choices.append((distance, run))
+                    has_unit = any(event.duration == unit for event in run)
+                    (even if has_unit else uneven).append((distance, run))
+        choices = even or uneven
         if not choices:
             return None
         closest = min(distance for distance, _ in choices)

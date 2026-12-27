@@ -36,8 +36,8 @@ class ButtonSetup:
 
     def _ask_for_next(self) -> None:
         self._report(
-            f"Click Roblox, point the mouse at the piano's "
-            f"{self._remaining[0].value} button, then press F6."
+            f"{len(self._spots) + 1} of {len(PianoButton)}: click Roblox, point at "
+            f"{self._remaining[0].value.lower()} on the piano, then press F6."
         )
 
     def _poll(self) -> None:

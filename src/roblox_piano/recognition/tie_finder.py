@@ -11,6 +11,8 @@ from roblox_piano.recognition.page_shapes import Shape
 from roblox_piano.recognition.system_shapes import SystemShapes
 
 TIE_TIP_GAP = 0.7
+NARROWEST_TIE = 0.8
+NARROWEST_GRACE_TIE = 0.45
 TieLink = tuple[float, float, int, NoteHead, NoteHead]
 
 
@@ -49,7 +51,10 @@ class TieFinder:
                 )
                 for a in starts
                 for b in ends
-                if a.staff == b.staff and a.position == b.position and a.box.x1 < b.box.x0
+                if a.staff == b.staff
+                and a.position == b.position
+                and a.box.x1 < b.box.x0
+                and (a.is_grace or arc.box.width >= NARROWEST_TIE * self._space)
             )
             if any(link[2] == index for link in links):
                 continue
@@ -96,10 +101,11 @@ class TieFinder:
     def _is_arc(self, shape: Shape) -> bool:
         if not shape.is_curved or self._page.is_used(shape) or shape.character:
             return False
-        if shape.box.width < 0.8 * self._space:
+        if shape.box.width < NARROWEST_GRACE_TIE * self._space:
             return False
+        is_flat = shape.box.height < max(shape.box.width, NARROWEST_TIE * self._space)
         average = polygon_area(shape.contours[0]) / shape.box.width / self._space
-        return len(shape.contours) == 1 and 0.02 < average < 0.35 and shape.box.height < shape.box.width
+        return len(shape.contours) == 1 and 0.02 < average < 0.35 and is_flat
 
     def _arc_leaves(self, head: NoteHead, left: tuple[float, float]) -> bool:
         return (

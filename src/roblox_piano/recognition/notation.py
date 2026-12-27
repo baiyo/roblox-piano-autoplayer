@@ -34,6 +34,19 @@ class MarkKind(Enum):
     PEDAL_CONTINUES = "pedal continues"
     SWING = "swing"
     STRAIGHT = "straight"
+    PAUSE = "pause"
+    SOFT_PEDAL_DOWN = "soft pedal down"
+    SOFT_PEDAL_UP = "soft pedal up"
+
+
+class Ornament(Enum):
+    TRILL = "trill"
+    UPPER_MORDENT = "upper mordent"
+    LOWER_MORDENT = "lower mordent"
+    TURN = "turn"
+    INVERTED_TURN = "inverted turn"
+    DELAYED_TURN = "delayed turn"
+    DELAYED_INVERTED_TURN = "delayed inverted turn"
 
 
 @dataclass(eq=False)
@@ -47,11 +60,29 @@ class NoteHead:
     starts_tie: bool = False
     ends_tie: bool = False
     is_slurred: bool = False
+    is_silent: bool = False
+    has_slash: bool = False
     is_staccato: bool = False
+    is_staccatissimo: bool = False
+    is_tenuto: bool = False
     is_accented: bool = False
-    has_trill: bool = False
-    trill_semitones: int = 0
+    is_marcato: bool = False
+    ends_early: bool = False
+    ornament: Ornament | None = None
+    sign_above: int | None = None
+    sign_below: int | None = None
+    semitones_above: int = 0
+    semitones_below: int = 0
+    tremolo_strokes: int = 0
+    slides_to: NoteHead | None = None
     arpeggio: int | None = None
+    is_rolled_down: bool = False
+    tie_lane: int | None = None
+
+    @property
+    def lane(self) -> int:
+        """Ties join notes on one staff, or in one instrument when the file says so."""
+        return self.staff if self.tie_lane is None else self.tie_lane
 
 
 @dataclass(eq=False)
@@ -66,6 +97,10 @@ class Event:
     fills_measure: bool = False
 
     @property
+    def is_stemless(self) -> bool:
+        return self.stem is StemDirection.NONE
+
+    @property
     def stem_x(self) -> float:
         if self.stem is StemDirection.UP and self.heads:
             return self.x + self.heads[0].box.width
@@ -78,6 +113,7 @@ class Clef:
     staff: int
     reference_step: int
     reference_position: int
+    is_percussion: bool = False
 
     def step_at(self, position: int) -> int:
         return self.reference_step + position - self.reference_position
@@ -137,6 +173,21 @@ class Volta:
 
 
 @dataclass(frozen=True)
+class BarRepeat:
+    """A simile sign: this staff plays again what it played `distance` bars before."""
+
+    x: float
+    staff: int
+    distance: int
+
+
+@dataclass(frozen=True)
+class LongRest:
+    x: float
+    bars: int
+
+
+@dataclass(frozen=True)
 class Mark:
     x: float
     kind: MarkKind
@@ -178,15 +229,33 @@ class SystemNotation:
     voltas: list[Volta] = field(default_factory=list)
     marks: list[Mark] = field(default_factory=list)
     navigation: list[NavigationMark] = field(default_factory=list)
+    bar_repeats: list[BarRepeat] = field(default_factory=list)
+    long_rests: list[LongRest] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
+class GracePlace:
+    """Where a grace note stands in the row that leads to the note it decorates.
+
+    A leaning grace note takes `leaning_length` away from that note.
+    """
+
+    steps_before: int
+    staff: int
+    decorated: tuple[NoteHead, ...] = ()
+    leaning_length: Fraction = Fraction(0)
+
+
+@dataclass(frozen=True)
 class PlacedHead:
+    """A grace note has the offset of the note it leads to and no length of its own."""
+
     offset: Fraction
     duration: Fraction
     midi_pitch: int
     head: NoteHead
+    grace: GracePlace | None = None
 
 
 @dataclass

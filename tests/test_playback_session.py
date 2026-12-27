@@ -63,3 +63,16 @@ def test_stop_cancels_play_and_close_quits() -> None:
     assert controls.poll_command() is None
     controls.request_close()
     assert controls.poll_command() is PlayerCommand.QUIT
+
+
+def test_cancelled_play_does_not_start_when_roblox_is_clicked() -> None:
+    desktop, clock = FakeDesktop(), FakeClock()
+    controls = SessionControls(desktop, clock)
+    controls.request_play()
+    assert controls.is_waiting_to_play()
+    controls.cancel_play()
+    desktop.is_focused = True
+    assert controls.poll_command() is None
+    clock.sleep(FOCUS_DELAY_SECONDS)
+    assert controls.poll_command() is None
+    assert not controls.is_waiting_to_play()

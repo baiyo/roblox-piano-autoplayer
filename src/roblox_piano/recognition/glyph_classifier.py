@@ -69,7 +69,7 @@ def classify_music_glyph(
 ) -> GlyphMatch | None:
     width = shape.box.width / staff_space
     height = shape.box.height / staff_space
-    if width < 0.15 or height < 0.15 or width > 5 or height > 10:
+    if width < 0.15 or height < 0.15 or width > 10 or height > 10:
         return None
     bits: int | None = None
     best: GlyphMatch | None = None

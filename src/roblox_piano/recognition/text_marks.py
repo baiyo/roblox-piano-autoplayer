@@ -25,6 +25,8 @@ LOUDER = re.compile(r"^(poco|a|molto|sempre)*cresc", re.I)
 SOFTER = re.compile(r"^(poco|a|molto|sempre)*(dim(in|$)|decresc|smorz|morendo)", re.I)
 SWING = re.compile(r"^(medium|med|slow|fast|light|easy|jazz)?swing(feel)?$", re.I)
 STRAIGHT = re.compile(r"^straight(eighths|8ths|feel)?$", re.I)
+SOFT_PEDAL_DOWN = re.compile(r"^(unacorda|uc|consordino)$", re.I)
+SOFT_PEDAL_UP = re.compile(r"^(trecorde|tuttelecorde|tc|senzasordino)$", re.I)
 WORD_MARKS = (
     (SLOW_DOWN, MarkKind.SLOW_DOWN),
     (SPEED_UP, MarkKind.SPEED_UP),
@@ -34,6 +36,8 @@ WORD_MARKS = (
     (SOFTER, MarkKind.SOFTER_TEXT),
     (SWING, MarkKind.SWING),
     (STRAIGHT, MarkKind.STRAIGHT),
+    (SOFT_PEDAL_DOWN, MarkKind.SOFT_PEDAL_DOWN),
+    (SOFT_PEDAL_UP, MarkKind.SOFT_PEDAL_UP),
 )
 NAMED_TEMPOS = {
     "larghetto": 63.0,
@@ -187,11 +191,12 @@ def _beat_unit_before(
         match = classify_music_glyph(shape, space)
         if match is not None:
             names.append((match.name, shape))
-    notes = [item for item in names if item[0].startswith("note")]
+    notes = [item for item in names if item[0].startswith(("note", "metNote"))]
     if not notes:
         return None
     name, note = max(notes, key=lambda item: item[1].box.x0)
-    has_flag = name.startswith("note8th") or any(other.startswith("flag8th") for other, _ in names)
+    is_sixteenth = "16th" in name or any(other.startswith("flag16th") for other, _ in names)
+    has_flag = "8th" in name or any(other.startswith("flag8th") for other, _ in names)
     has_dot = any(
         other == "augmentationDot"
         and shape.box.x0 > note.box.center_x
@@ -203,5 +208,5 @@ def _beat_unit_before(
     elif "Half" in name:
         length = 2.0
     else:
-        length = 0.5 if has_flag else 1.0
+        length = 0.25 if is_sixteenth else 0.5 if has_flag else 1.0
     return length * (1.5 if has_dot else 1.0), note.box.x0

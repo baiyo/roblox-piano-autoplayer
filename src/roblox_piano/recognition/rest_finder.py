@@ -16,6 +16,10 @@ REST_DURATIONS = {
     "rest16th": Fraction(1, 4),
     "rest32nd": Fraction(1, 8),
     "rest64th": Fraction(1, 16),
+    "rest128th": Fraction(1, 32),
+    "rest256th": Fraction(1, 64),
+    "restDoubleWhole": Fraction(8),
+    "restLonga": Fraction(16),
 }
 DISPLACED_REST_CONFIDENCE = 0.8
 TREMOLO_BAR_GAP = 1.2
@@ -36,7 +40,7 @@ class RestFinder:
             is_near_staff = self._page.staff_containing(glyph.box.center_y, margin) is not None
             if duration is None or not is_near_staff or not self._page.is_own(glyph.box):
                 continue
-            if not self._page.is_inside_music(glyph.box):
+            if self._page.is_used(glyph.shape) or not self._page.is_inside_music(glyph.box):
                 continue
             self._page.use(glyph.shape)
             factor = self._dots.factor_beside(self._rest_dot_anchor(glyph.box), glyph.box.x1)

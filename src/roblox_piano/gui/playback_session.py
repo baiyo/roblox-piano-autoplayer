@@ -38,6 +38,12 @@ class SessionControls:
     def request_play(self) -> None:
         self._play_requested.set()
 
+    def cancel_play(self) -> None:
+        self._play_requested.clear()
+
+    def is_waiting_to_play(self) -> bool:
+        return self._play_requested.is_set()
+
     def request_stop(self) -> None:
         self._play_requested.clear()
         self._stop_requested.set()
@@ -90,6 +96,7 @@ class PlaybackSession:
         report: Callable[[str], None],
     ) -> None:
         self._report = report
+        self._duration = schedule.duration_seconds
         clock = SystemClock()
         self._desktop = WindowsDesktop(allow_any_window=False)
         self._controls = SessionControls(self._desktop, clock)
@@ -109,6 +116,14 @@ class PlaybackSession:
         return self._thread.is_alive()
 
     @property
+    def is_playing(self) -> bool:
+        return self._player.is_playing
+
+    @property
+    def is_waiting_to_play(self) -> bool:
+        return self._controls.is_waiting_to_play()
+
+    @property
     def position_seconds(self) -> float:
         return self._player.position_seconds
 
@@ -117,11 +132,16 @@ class PlaybackSession:
 
     def play(self) -> None:
         self._controls.request_play()
-        self._report("Now click your Roblox piano. The song starts a second later.")
+        self._report("Now click your Roblox piano. The song starts one second later.")
+
+    def seek_to_share(self, share: float) -> None:
+        self.seek(share * self._duration)
 
     def seek(self, seconds: float) -> None:
         self._controls.request_seek(seconds)
-        self.play()
+
+    def cancel_play(self) -> None:
+        self._controls.cancel_play()
 
     def stop(self) -> None:
         self._controls.request_stop()

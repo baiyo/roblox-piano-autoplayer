@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -138,10 +139,9 @@ def test_measure_number_eighteen_does_not_raise_the_clef(
     has_one: bool,
     expected_octave: int,
 ) -> None:
-    eight = make_shape(Box(57.0, 86.0, 61.0, 91.5))
-    one = make_shape(Box(53.0, 86.0, 56.5, 91.5))
+    eight = replace(make_shape(Box(57.0, 86.0, 61.0, 91.5)), character="8")
+    one = replace(make_shape(Box(53.0, 86.0, 56.5, 91.5)), character="1")
     page = make_page([eight, one] if has_one else [eight])
-    page.glyphs = [Glyph(eight, GlyphMatch("timeSig8", 1.0, 1.0, 0.0))]
 
     assert SignatureFinder(page)._clef_octave(CLEF_BOX) == expected_octave
 

@@ -55,11 +55,12 @@ class Player:
             return min(self._clock.now() - self._origin, self._duration)
         return self._position
 
+    @property
+    def is_playing(self) -> bool:
+        return self._state is PlayerState.PLAYING
+
     def run(self) -> None:
-        self._report(
-            "Ready. Click the Roblox piano, then press F6 to play or pause.\n"
-            "F7 start again, F8 close, Page Up/Down transpose"
-        )
+        self._report("Ready. Click the Roblox piano, then press F6 to play or pause.")
         try:
             while self._handle_command(self._controls.poll_command()):
                 if self._state is PlayerState.PLAYING:
@@ -117,10 +118,11 @@ class Player:
             self._report("Roblox is not the active window. Click it, then press F6.")
             return
         self._panel.apply_transposition()
+        self._panel.reset_volume()
         self._prepare_next_loudness(float("inf"))
         self._origin = self._clock.now() - self._position
         self._state = PlayerState.PLAYING
-        self._report("Playing.")
+        self._report("Playing")
 
     def _pause(self, message: str) -> None:
         self._position = self._clock.now() - self._origin

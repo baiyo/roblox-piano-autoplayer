@@ -11,6 +11,9 @@ from roblox_piano.recognition.pedal_hooks import is_pedal_hook
 from roblox_piano.recognition.stem_owners import drop_neighbour_heads
 from roblox_piano.recognition.system_shapes import SystemShapes
 
+NOTE_MARGIN = 0.35
+CROSS_MARGIN = 0.75  # The stem of a cross starts at one of its tips.
+
 
 class StemFinder:
     def __init__(self, page: SystemShapes) -> None:
@@ -25,7 +28,11 @@ class StemFinder:
                 continue
             if is_pedal_hook(line, self._page.lines.horizontal, floor, self._space):
                 continue
-            attached = tuple(head for head in heads if self._page.touches(head.box, line))
+            attached = tuple(
+                head
+                for head in heads
+                if self._page.touches(head.box, line, CROSS_MARGIN if head.is_silent else NOTE_MARGIN)
+            )
             if not attached:
                 continue
             above = min(head.box.center_y for head in attached) - line.y0

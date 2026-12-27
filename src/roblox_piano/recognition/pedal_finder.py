@@ -15,7 +15,8 @@ class PedalFinder:
         self._space = area.space
 
     def find_signs(self) -> None:
-        for name, _, shape in self._area.named_shapes():
+        for sign in self._area.named_shapes():
+            name, shape = sign.name, sign.shape
             if name not in ("pedalMark", "pedalUp") or shape.box.center_y < self._area.staves[-1].bottom:
                 continue
             self._area.use([shape])

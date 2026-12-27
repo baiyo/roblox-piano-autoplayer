@@ -24,6 +24,7 @@ PATH_TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 MATRIX = re.compile(r"matrix\(([^)]*)\)")
 JOIN_TOLERANCE = 0.01
 LIGHT_FILL = 0.6
+FEWEST_RING_CURVES = 2
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class PageShapes:
     segments: tuple[Segment, ...]
     width: float
     height: float
+    rings: tuple[Box, ...] = ()
 
 
 class ContourBuilder:
@@ -88,11 +90,14 @@ class ContourBuilder:
 def extract_page_shapes(page: pymupdf.Page) -> PageShapes:
     shapes: list[Shape] = []
     segments: list[Segment] = []
+    rings: list[Box] = []
     for drawing in page.get_drawings():
         if "f" in drawing["type"] and _is_dark(drawing.get("fill")):
             shapes.extend(_filled_shapes(drawing["items"]))
         if "s" in drawing["type"] and _is_dark(drawing.get("color")):
             is_filled = "f" in drawing["type"]
+            if _is_ring(drawing["items"], drawing["rect"]):
+                rings.append(bounding_box(_corners(drawing["rect"])))
             items = _lone_lines(drawing["items"]) if is_filled else drawing["items"]
             segments.extend(_stroked_segments(items, float(drawing["width"] or 0)))
     shapes.extend(_font_shapes(page))
@@ -101,6 +106,23 @@ def extract_page_shapes(page: pymupdf.Page) -> PageShapes:
         tuple(segments),
         float(page.rect.width),
         float(page.rect.height),
+        tuple(rings),
+    )
+
+
+def _corners(rect: Any) -> list[Point]:
+    return [(float(rect.x0), float(rect.y0)), (float(rect.x1), float(rect.y1))]
+
+
+def _is_ring(items: list[Any], rect: Any) -> bool:
+    """A circle that is drawn with a pen, as at the silent end of a hairpin."""
+    curves = [item for item in items if item[0] == "c"]
+    others = [item for item in items if item[0] != "c"]
+    return (
+        len(curves) >= FEWEST_RING_CURVES
+        and all(item[0] == "l" and item[1] == item[2] for item in others)
+        and _distance(_point(items[0][1]), _point(items[-1][-1])) < JOIN_TOLERANCE
+        and abs(rect.width - rect.height) < 0.1 * rect.width
     )
 
 

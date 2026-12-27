@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from roblox_piano.recognition.bar_sign_finder import BarSignFinder
 from roblox_piano.recognition.barline_finder import BarlineFinder
 from roblox_piano.recognition.dot_counter import DotCounter
 from roblox_piano.recognition.expression_finder import ExpressionFinder
+from roblox_piano.recognition.grace_slash_finder import GraceSlashFinder
 from roblox_piano.recognition.head_finder import HeadFinder
 from roblox_piano.recognition.loose_digits import read_loose_digits
 from roblox_piano.recognition.navigation_finder import (
@@ -31,6 +33,8 @@ from roblox_piano.recognition.tie_finder import TieFinder
 from roblox_piano.recognition.tremolo_finder import TremoloFinder
 from roblox_piano.recognition.tuplet_finder import TupletFinder
 
+PERCUSSION_WARNING = "a staff without pitches is not played"
+
 
 class SymbolFinder:
     def __init__(self, page: PageShapes, system: System, limits: SystemLimits) -> None:
@@ -49,6 +53,8 @@ class SymbolFinder:
         self._page.drop_glyphs_inside([item.region for item in metronomes])
         signatures = SignatureFinder(self._page)
         notation.clefs = signatures.find_clefs()
+        if any(clef.is_percussion for clef in notation.clefs):
+            notation.warnings.append(PERCUSSION_WARNING)
         notation.time_signatures = signatures.find_time_signatures()
         head_finder = HeadFinder(self._page)
         heads = head_finder.find_heads()
@@ -57,13 +63,16 @@ class SymbolFinder:
         stem_finder = StemFinder(self._page)
         stems = stem_finder.find_stems(heads, notation.barlines)
         beams = stem_finder.find_beams(stems)
-        notation.accidentals = head_finder.find_accidentals(heads)
+        notation.accidentals = head_finder.find_accidentals(heads, notation.warnings)
         dots = DotCounter(self._page, stems)
         events = NoteEventFinder(self._page, dots).find(heads, stems, beams, notation.warnings)
         events = drop_borrowed_dots(events)
         events.extend(RestFinder(self._page, dots).find())
         notation.events = sorted(events, key=lambda event: (event.x, event.staff))
-        notation.tremolos = TremoloFinder(self._page).find(notation.events, stems)
+        GraceSlashFinder(self._page).find(notation.events)
+        tremolo_finder = TremoloFinder(self._page)
+        tremolo_finder.find_repeated_notes(notation.events, stems)
+        notation.tremolos = tremolo_finder.find(notation.events, stems)
         for tremolo in notation.tremolos:
             for event in (tremolo.first, tremolo.second):
                 index = next(i for i, item in enumerate(notation.events) if item.heads == event.heads)
@@ -74,6 +83,9 @@ class SymbolFinder:
         own_digits = [item for item in digits if self._page.is_own(item[0])]
         notation.octave_shifts = OctaveShiftFinder(self._page).find(digits)
         notation.voltas = barline_finder.find_voltas(own_digits, notation.barlines)
+        bar_signs = BarSignFinder(self._page, notation)
+        notation.bar_repeats = bar_signs.find_bar_repeats()
+        notation.long_rests = bar_signs.find_long_rests(digits)
         self._find_expression(notation)
         self._read_text(notation, metronomes_present=bool(metronomes))
         return notation
@@ -91,6 +103,7 @@ class SymbolFinder:
             [segment for segment in self._page.segments if self._page.is_own(segment.box)],
             self._page.system,
             notation,
+            [ring for ring in self._page.rings if self._page.is_own(ring)],
         )
         for shape in finder.find():
             self._page.use(shape)

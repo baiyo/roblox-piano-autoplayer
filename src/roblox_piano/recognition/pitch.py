@@ -73,19 +73,25 @@ class StaffPitchReader:
         self._key = key
 
     def pitch_of(self, head: NoteHead) -> int:
+        head.is_silent = head.is_silent or self._clef.is_percussion
         step = self._clef.step_at(head.position)
         if head.accidental is not None:
             self._measure_alterations[step] = head.accidental
-        letter = step % 7
-        alteration = self._measure_alterations.get(step, self._key.get(letter, 0))
-        pitch = 12 * (step // 7 + 1) + NATURAL_SEMITONES[letter] + alteration
-        if head.has_trill:
-            head.trill_semitones = self._pitch_in_key(step + 1) - pitch
+        alteration = self._measure_alterations.get(step, self._key.get(step % 7, 0))
+        pitch = natural_pitch(step) + alteration
+        if head.ornament is not None:
+            head.semitones_above = self._neighbour(step + 1, head.sign_above) - pitch
+            head.semitones_below = pitch - self._neighbour(step - 1, head.sign_below)
         return pitch
 
-    def _pitch_in_key(self, step: int) -> int:
-        letter = step % 7
-        return 12 * (step // 7 + 1) + NATURAL_SEMITONES[letter] + self._key.get(letter, 0)
+    def _neighbour(self, step: int, printed_sign: int | None) -> int:
+        """The next note of the scale, changed by the sign at the ornament or in this bar."""
+        in_force = self._measure_alterations.get(step, self._key.get(step % 7, 0))
+        return natural_pitch(step) + (in_force if printed_sign is None else printed_sign)
+
+
+def natural_pitch(step: int) -> int:
+    return 12 * (step // 7 + 1) + NATURAL_SEMITONES[step % 7]
 
 
 def attach_accidentals(

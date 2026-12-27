@@ -13,7 +13,15 @@ from roblox_piano.recognition.page_shapes import Shape
 from roblox_piano.recognition.shared_stems import HALF, OPPOSITE, split_held_heads
 from roblox_piano.recognition.system_shapes import SystemShapes
 
-FLAG_LEVELS = {"flag8th": 1, "flag16th": 2, "flag32nd": 3, "flag64th": 4}
+FLAG_LEVELS = {
+    "flag8th": 1,
+    "flag16th": 2,
+    "flag32nd": 3,
+    "flag64th": 4,
+    "flag128th": 5,
+    "flag256th": 6,
+}
+BREVE = Fraction(8)
 LOOSE_CHORD_WIDTHS = 1.2
 
 
@@ -52,6 +60,8 @@ class NoteEventFinder:
                 if is_shared:
                     base = Fraction(1)
                 duration = base / 2**levels if base <= 1 else base
+                if base == BREVE:
+                    duration = 2 * BREVE
                 width = attached[0].box.width
                 x = stem.x - width if stem.direction is StemDirection.UP else stem.x
                 events.append(

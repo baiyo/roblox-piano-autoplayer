@@ -6,11 +6,12 @@ from collections.abc import Sequence
 
 from roblox_piano.recognition.expression_area import ExpressionArea, Line
 from roblox_piano.recognition.geometry import Box, merge_boxes
-from roblox_piano.recognition.loudness import dynamic_marks
+from roblox_piano.recognition.loudness import QUIETEST, dynamic_marks
 from roblox_piano.recognition.notation import MarkKind
 from roblox_piano.recognition.page_shapes import Shape
 
 DYNAMIC_SCALES = (0.65, 1.3)
+TIP_SIZES = (0.3, 1.0)
 SHARED_BASELINE = 0.9
 LETTER_GAP = 0.6
 DYNAMIC_LETTERS = {
@@ -25,6 +26,13 @@ DYNAMIC_LETTERS = {
     "dynamicMP": "mp",
     "dynamicFF": "ff",
     "dynamicFFF": "fff",
+    "dynamicFFFF": "ffff",
+    "dynamicFFFFF": "fffff",
+    "dynamicFFFFFF": "ffffff",
+    "dynamicPPPP": "pppp",
+    "dynamicPPPPP": "ppppp",
+    "dynamicPPPPPP": "pppppp",
+    "dynamicNiente": "n",
 }
 
 
@@ -37,9 +45,9 @@ class DynamicsFinder:
         low, high = DYNAMIC_SCALES
         letters = sorted(
             (
-                (DYNAMIC_LETTERS[name], shape)
-                for name, scale, shape in self._area.named_shapes()
-                if name in DYNAMIC_LETTERS and low <= scale <= high
+                (DYNAMIC_LETTERS[sign.name], sign.shape)
+                for sign in self._area.named_shapes()
+                if sign.name in DYNAMIC_LETTERS and low <= sign.scale <= high
             ),
             key=lambda item: item[1].box.x0,
         )
@@ -88,7 +96,23 @@ class DynamicsFinder:
             staff = self._marked_staff(box, boxes)
             kind = MarkKind.LOUDER if is_louder else MarkKind.SOFTER
             self._area.add_mark(box.x0, kind, staff)
-            self._area.add_mark(self._area.x_after(box.x1), MarkKind.LOUDNESS_CHANGE_END, staff)
+            end_x = self._area.x_after(box.x1)
+            self._area.add_mark(end_x, MarkKind.LOUDNESS_CHANGE_END, staff)
+            if self._has_silent_tip(box, is_louder):
+                tip_x = box.x0 if is_louder else end_x
+                self._area.add_mark(tip_x, MarkKind.DYNAMIC, staff, QUIETEST)
+
+    def _has_silent_tip(self, hairpin: Box, is_louder: bool) -> bool:
+        """A small circle at the closed end means that the sound starts or ends in silence."""
+        tip_x = hairpin.x0 if is_louder else hairpin.x1
+        circles = [*self._area.rings, *(shape.box for shape in self._area.shapes if shape.is_curved)]
+        return any(
+            TIP_SIZES[0] * self._space < circle.height < TIP_SIZES[1] * self._space
+            and abs(circle.width - circle.height) < 0.15 * self._space
+            and abs(circle.center_x - tip_x) < 0.6 * self._space
+            and abs(circle.center_y - hairpin.center_y) < 0.3 * self._space
+            for circle in circles
+        )
 
     def _continues(self, previous: Shape, shape: Shape) -> bool:
         gap = shape.box.x0 - previous.box.x1

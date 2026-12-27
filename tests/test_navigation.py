@@ -7,8 +7,16 @@ from fractions import Fraction
 import pytest
 
 from roblox_piano.recognition.geometry import Box
+from roblox_piano.recognition.measure_reader import MeasureReader
 from roblox_piano.recognition.navigation_finder import interpret_navigation, join_words_and_signs
-from roblox_piano.recognition.notation import Measure, NavigationKind, NavigationMark
+from roblox_piano.recognition.notation import (
+    Barline,
+    LongRest,
+    Measure,
+    NavigationKind,
+    NavigationMark,
+    SystemNotation,
+)
 from roblox_piano.recognition.playing_order import playing_order
 from roblox_piano.recognition.text_marks import TextLine
 
@@ -112,3 +120,26 @@ def test_a_new_section_starts_after_an_ending_that_closes_with_a_repeat_sign() -
         measures[index].ends_repeat = True
     measures[3].ends_repeat = True
     assert playing_order(measures) == [0, 1, 0, 2, 3, 3, 4]
+
+
+@pytest.mark.parametrize(
+    ("kind", "bar"),
+    [
+        (NavigationKind.DA_CAPO, 4),
+        (NavigationKind.TO_CODA, 4),
+        (NavigationKind.FINE, 4),
+        (NavigationKind.SEGNO, 0),
+        (NavigationKind.CODA, 0),
+    ],
+)
+def test_words_after_a_long_rest_wait_for_every_resting_bar(
+    kind: NavigationKind, bar: int
+) -> None:
+    notation = SystemNotation(1, 5.0, 0.0, 200.0)
+    notation.barlines = [Barline(200.0)]
+    notation.long_rests = [LongRest(100.0, 5)]
+    notation.navigation = [NavigationMark(kind, Box(5.0, 0.0, 35.0, 5.0))]
+    reader = MeasureReader()
+    reader.read_system(notation)
+    marked = [index for index, item in enumerate(reader.measures) if kind in item.navigation]
+    assert (len(reader.measures), marked) == (5, [bar])

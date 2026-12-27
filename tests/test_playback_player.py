@@ -85,6 +85,25 @@ class RecordingButtons:
         self.pressed.append(button)
         return True
 
+    @property
+    def transpose_presses(self) -> list[PianoButton]:
+        transpose_buttons = (PianoButton.TRANSPOSE_UP, PianoButton.TRANSPOSE_DOWN)
+        return [button for button in self.pressed if button in transpose_buttons]
+
+
+class PianoVolume:
+    def __init__(self, percent: int, missed_presses: frozenset[int] = frozenset()) -> None:
+        self.percent = percent
+        self._missed_presses = missed_presses
+        self._press_count = 0
+
+    def press(self, button: PianoButton) -> bool:
+        self._press_count += 1
+        if self._press_count not in self._missed_presses:
+            step = 20 if button is PianoButton.VOLUME_UP else -20
+            self.percent = max(0, min(100, self.percent + step))
+        return True
+
 
 def run_player(
     commands: list[tuple[float, PlayerRequest]],
@@ -219,7 +238,7 @@ def test_transpose_presses_the_piano_buttons_while_playing() -> None:
         ],
         buttons=buttons,
     )
-    assert buttons.pressed == [
+    assert buttons.transpose_presses == [
         PianoButton.TRANSPOSE_UP,
         PianoButton.TRANSPOSE_DOWN,
         PianoButton.TRANSPOSE_DOWN,
@@ -237,7 +256,7 @@ def test_volume_catches_up_only_as_fast_as_there_is_time() -> None:
     panel.prepare_loudness(49, 1.0)
     assert state.volume_percent == 40
     panel.prepare_loudness(112, 1.0)
-    assert buttons.pressed[3:] == [PianoButton.VOLUME_UP] * 3
+    assert buttons.pressed[3:] == [PianoButton.VOLUME_UP] * 4
 
 
 def test_velocity_never_borrows_a_held_note_key() -> None:
@@ -276,7 +295,7 @@ def test_transpose_hotkeys_are_ignored_outside_roblox() -> None:
         unfocused=(0, 1),
         buttons=buttons,
     )
-    assert not buttons.pressed
+    assert not buttons.transpose_presses
 
 
 def test_position_stands_still_after_quitting() -> None:
@@ -303,5 +322,37 @@ def test_other_loudness_modes_restore_a_lowered_volume(mode: LoudnessMode) -> No
     state = PianoState(volume_percent=40)
     panel = PianoPanel(RecordingSender(FakeClock()), buttons, state, mode)
     panel.prepare_loudness(33, 1.0)
-    assert buttons.pressed == [PianoButton.VOLUME_UP] * 3
+    assert buttons.pressed == [PianoButton.VOLUME_UP] * 4
     assert state.volume_percent == 100
+
+
+@pytest.mark.parametrize("percent", [0, 20, 40, 80, 100])
+def test_starting_finds_the_volume_the_piano_is_really_at(percent: int) -> None:
+    piano = PianoVolume(percent)
+    clock = FakeClock()
+    sender = RecordingSender(clock)
+    notes = (Note(0, 60, 1, 0, 49), Note(1, 62, 1, 0, 49), Note(2, 64, 1, 0, 112))
+    score = Score("Test", notes, (TempoChange(0, 60),))
+    panel = PianoPanel(sender, piano, PianoState(), LoudnessMode.VOLUME)
+    controls = ScriptedControls(
+        clock,
+        [(0, PlayerCommand.TOGGLE_PAUSE), (0.5, PlayerCommand.QUIT)],
+    )
+    Player(build_schedule(score, KEY_MAP), sender, panel, controls, clock, lambda _: None).run()
+    assert piano.percent == 40
+
+
+def test_one_missed_volume_click_does_not_silence_the_softest_notes() -> None:
+    piano = PianoVolume(100, missed_presses=frozenset({4}))
+    panel = PianoPanel(RecordingSender(FakeClock()), piano, PianoState(), LoudnessMode.VOLUME)
+    for loudness in (49, 112, 16):
+        panel.prepare_loudness(loudness, 1.0)
+    assert piano.percent > 0
+
+
+def test_reaching_full_volume_makes_up_for_a_missed_click() -> None:
+    piano = PianoVolume(100, missed_presses=frozenset({4}))
+    panel = PianoPanel(RecordingSender(FakeClock()), piano, PianoState(), LoudnessMode.VOLUME)
+    for loudness in (49, 112):
+        panel.prepare_loudness(loudness, 1.0)
+    assert piano.percent == 100

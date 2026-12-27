@@ -16,7 +16,8 @@ from roblox_piano.recognition.errors import (
 from roblox_piano.recognition.scanned_pdf import PICTURE_READER_VERSION, PictureReader
 from roblox_piano.recognition.vector_pdf import read_vector_pdf
 from roblox_piano.score.model import Score
-from roblox_piano.score.musicxml import MusicXmlError, read_musicxml
+from roblox_piano.score.musicxml import read_musicxml
+from roblox_piano.score.musicxml_values import MusicXmlError
 from roblox_piano.score.storage import ScoreFormatError, load_score
 
 MUSICXML_SUFFIXES = frozenset({".musicxml", ".mxl", ".xml"})

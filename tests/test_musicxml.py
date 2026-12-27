@@ -65,14 +65,87 @@ def test_joins_ties_across_measures(tmp_path: Path) -> None:
     assert onsets(path) == [(0.0, 60, 10.0, 0), (10.0, 60, 2.0, 0)]
 
 
-def test_grace_notes_come_before_their_main_note(tmp_path: Path) -> None:
-    grace = "<note><grace/><pitch><step>D</step><octave>4</octave></pitch></note>"
-    content = ATTRIBUTES + note("C4", 4) + grace + note("E4", 4)
+def grace(pitch: str, attributes: str = "") -> str:
+    return (
+        f"<note><grace{attributes}/><pitch><step>{pitch[0]}</step><octave>{pitch[-1]}</octave>"
+        "</pitch><type>eighth</type></note>"
+    )
+
+
+def test_slashed_grace_note_comes_before_its_main_note(tmp_path: Path) -> None:
+    content = ATTRIBUTES + '<sound tempo="75"/>' + note("C4", 4)
+    content += grace("D4", ' slash="yes"') + note("E4", 4)
     assert onsets(write(tmp_path, document(measure(content)))) == [
         (0.0, 60, 2.0, 0),
-        (1.875, 62, 0.125, 0),
+        (pytest.approx(1.9), 62, pytest.approx(0.1), 0),
         (2.0, 64, 2.0, 0),
     ]
+
+
+def test_grace_note_without_a_slash_takes_half_of_its_main_note(tmp_path: Path) -> None:
+    content = ATTRIBUTES + note("C4", 4) + grace("D4") + note("E4", 4)
+    assert onsets(write(tmp_path, document(measure(content)))) == [
+        (0.0, 60, 2.0, 0),
+        (2.0, 62, 1.0, 0),
+        (3.0, 64, 1.0, 0),
+    ]
+
+
+def notation(kind: str, content: str) -> str:
+    return f"<notations><{kind}>{content}</{kind}></notations>"
+
+
+@pytest.mark.parametrize(
+    ("sign", "pitches"),
+    [
+        ("<mordent/>", [60, 59, 60]),
+        ("<inverted-mordent/>", [60, 62, 60]),
+        ("<turn/>", [62, 60, 59, 60]),
+        ('<turn slash="yes"/>', [59, 60, 62, 60]),
+        ("<inverted-turn/>", [59, 60, 62, 60]),
+        ('<turn/><accidental-mark placement="above">flat</accidental-mark>', [61, 60, 59, 60]),
+    ],
+)
+def test_reads_ornaments(sign: str, pitches: list[int], tmp_path: Path) -> None:
+    content = ATTRIBUTES + note("C4", 8, notation("ornaments", sign))
+    path = write(tmp_path, document(measure(content)))
+    assert [item.midi_pitch for item in read_musicxml(path).notes] == pitches
+
+
+@pytest.mark.parametrize(
+    ("signs", "length", "loudness"),
+    [
+        ("<staccato/>", 2.0, 80),
+        ("<staccatissimo/>", 1.0, 80),
+        ("<tenuto/>", 4.0, 80),
+        ("<staccato/><tenuto/>", 3.0, 80),
+        ("<accent/>", 4.0, 96),
+        ("<strong-accent/>", 4.0, 104),
+    ],
+)
+def test_reads_articulations(signs: str, length: float, loudness: int, tmp_path: Path) -> None:
+    content = ATTRIBUTES + note("C4", 8, notation("articulations", signs))
+    played = read_musicxml(write(tmp_path, document(measure(content)))).notes[0]
+    assert (played.duration_beats, played.loudness) == (length, loudness)
+
+
+@pytest.mark.parametrize("sign", ["<trill-mark/>", "<mordent/>", "<tremolo>3</tremolo>"])
+@pytest.mark.parametrize("notes_before", [0, 1])
+def test_grace_note_with_an_ornament_still_sounds(
+    sign: str, notes_before: int, tmp_path: Path
+) -> None:
+    slashed = grace("D4", ' slash="yes"')
+    decorated = slashed.replace("</note>", notation("ornaments", sign) + "</note>")
+    content = ATTRIBUTES + note("C4", 4) + slashed * notes_before + decorated + note("C4", 4)
+    notes = read_musicxml(write(tmp_path, document(measure(content)))).notes
+    assert min(item.duration_beats for item in notes) > 0
+
+
+def test_reads_flat_keys(tmp_path: Path) -> None:
+    key = ATTRIBUTES.replace("<time>", "<key><fifths>-3</fifths></key><time>")
+    content = key + note("D4", 8, notation("ornaments", "<inverted-mordent/>"))
+    path = write(tmp_path, document(measure(content)))
+    assert [item.midi_pitch for item in read_musicxml(path).notes] == [62, 63, 62]
 
 
 def test_reads_tempo_changes(tmp_path: Path) -> None:

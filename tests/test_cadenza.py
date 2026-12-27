@@ -21,9 +21,17 @@ def make_note(x: float, duration: Fraction, is_grace: bool = False) -> Event:
 
 @pytest.mark.parametrize(
     ("small_notes", "main_x", "is_free"),
-    [(12, None, True), (12, 15.0, True), (12, 40.0, False), (4, None, False)],
+    [
+        (12, None, True),
+        (12, 15.0, True),
+        (12, 0.0, True),
+        (12, -5.0, True),
+        (12, 40.0, False),
+        (4, None, False),
+        (4, -5.0, False),
+    ],
 )
-def test_only_long_runs_without_a_main_note_get_their_own_time(
+def test_long_runs_get_their_own_time_unless_they_lead_to_a_main_note(
     small_notes: int,
     main_x: float | None,
     is_free: bool,

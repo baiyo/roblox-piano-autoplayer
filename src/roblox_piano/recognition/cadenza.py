@@ -18,7 +18,8 @@ def release_cadenza(events: Sequence[Event], space: float) -> bool:
     first = min(event.x for event in small)
     last = max(event.x for event in small)
     main = [event for event in events if event.heads and not event.is_grace]
-    is_ornament = bool(main) and not any(first < event.x < last for event in main)
+    opens_with_small_notes = all(event.x < first + space for event in main)
+    is_ornament = not opens_with_small_notes and not any(first < event.x < last for event in main)
     if is_ornament:
         return False
     for event in small:

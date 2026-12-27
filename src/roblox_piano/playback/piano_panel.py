@@ -9,8 +9,8 @@ from roblox_piano.playback.interfaces import KeySender, PianoButton, PianoButton
 
 FULL_LOUDNESS = 112
 VOLUME_STEP_PERCENT = 20
-LOWEST_VOLUME_PERCENT = 20
-FULL_VOLUME_PERCENT = 100
+LOWEST_VOLUME_PERCENT = 40
+FULL_VOLUME_PERCENT = 140
 TRANSPOSE_LIMIT = 12
 BUTTON_PRESS_SECONDS = 0.03
 
@@ -63,6 +63,14 @@ class PianoPanel:
                 return
             self._state.transposition += 1 if is_up else -1
 
+    def reset_volume(self) -> None:
+        if self._mode is not LoudnessMode.VOLUME:
+            return
+        for _ in range(FULL_VOLUME_PERCENT // VOLUME_STEP_PERCENT):
+            if not self._press(PianoButton.VOLUME_DOWN):
+                return
+            self._state.volume_percent = max(0, self._state.volume_percent - VOLUME_STEP_PERCENT)
+
     def prepare_loudness(self, loudness: int, available_seconds: float) -> None:
         uses_volume = self._mode is LoudnessMode.VOLUME
         target = volume_for(loudness) if uses_volume else FULL_VOLUME_PERCENT
@@ -73,6 +81,8 @@ class PianoPanel:
                 return
             self._state.volume_percent += VOLUME_STEP_PERCENT if is_up else -VOLUME_STEP_PERCENT
             remaining -= BUTTON_PRESS_SECONDS
+            if self._state.volume_percent == FULL_VOLUME_PERCENT and remaining >= BUTTON_PRESS_SECONDS:
+                self._press(PianoButton.VOLUME_UP)
 
     def _press(self, button: PianoButton) -> bool:
         was_pressed = self._buttons.press(button)

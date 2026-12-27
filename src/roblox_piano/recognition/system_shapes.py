@@ -52,6 +52,9 @@ class SystemShapes:
             for segment in page.segments
             if limits.reach_top <= segment.box.center_y <= limits.reach_bottom
         ]
+        self.rings = [
+            ring for ring in page.rings if limits.reach_top <= ring.center_y <= limits.reach_bottom
+        ]
         self.lines = self._local_lines(collect_ruled_lines(page, self.space))
         self._used: set[int] = set()
         self.glyphs = self._classify_glyphs()
@@ -90,12 +93,12 @@ class SystemShapes:
                 return index
         return None
 
-    def touches(self, head: Box, line: Box) -> bool:
+    def touches(self, head: Box, line: Box, end_margin: float = 0.35) -> bool:
         tolerance = 0.2 * self.space
         is_at_edge = (
             abs(line.center_x - head.x1) < tolerance or abs(line.center_x - head.x0) < tolerance
         )
-        margin = 0.35 * self.space
+        margin = end_margin * self.space
         return is_at_edge and line.y0 - margin <= head.center_y <= line.y1 + margin
 
     def _local_lines(self, lines: RuledLines) -> RuledLines:

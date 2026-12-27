@@ -15,9 +15,10 @@ from roblox_piano.recognition.picture_tempo import read_picture_tempo
 from roblox_piano.recognition.program_runner import ProgramError, ProgramRunner
 from roblox_piano.recognition.tempo_guess import USUAL_BPM, guess_bpm
 from roblox_piano.score.model import Score, TempoChange
-from roblox_piano.score.musicxml import MusicXmlError, read_musicxml
+from roblox_piano.score.musicxml import read_musicxml
+from roblox_piano.score.musicxml_values import MusicXmlError
 
-PICTURE_READER_VERSION = 4
+PICTURE_READER_VERSION = 5
 READING_SCRIPT = Path(__file__).with_name("engine") / "read_sheet.py"
 PAGE_COUNT_LINE = re.compile(r"Merging (\d+) files:")
 PAGE_START_LINE = re.compile(r"Processing .*\.png$")
@@ -79,7 +80,7 @@ class PictureReader:
             self._engine.run_script(
                 READING_SCRIPT, arguments, PageCounter(show_progress).read_line
             )
-            return read_musicxml(sheet.with_suffix(".musicxml"))
+            return read_musicxml(sheet.with_suffix(".musicxml"), is_scan=True)
         except (ProgramError, MusicXmlError, OSError) as error:
             raise ScannedPdfError(f"No music could be read from {name}. ({error})") from error
 

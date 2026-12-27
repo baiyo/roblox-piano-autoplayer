@@ -15,6 +15,7 @@ SIGNS = {"segno": NavigationKind.SEGNO, "coda": NavigationKind.CODA}
 WORDS = (
     (re.compile(r"^(d[.o?]?s[.o?]?|dalsegno)(al.*)?$", re.I), NavigationKind.DAL_SEGNO),
     (re.compile(r"^(d[.o?]?c[.o]|d[.o?]?c[.o?]?al.*|dacapo.*)$", re.I), NavigationKind.DA_CAPO),
+    (re.compile(r"^DC$"), NavigationKind.DA_CAPO),
     (re.compile(r"^.ocoda$", re.I), NavigationKind.TO_CODA),
     (re.compile(r"^coda$", re.I), NavigationKind.CODA),
     (re.compile(r"^fine$", re.I), NavigationKind.FINE),

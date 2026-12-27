@@ -6,24 +6,31 @@ from collections.abc import Sequence
 from dataclasses import replace
 from fractions import Fraction
 
+from roblox_piano.recognition.alternation import alternating_heads
 from roblox_piano.recognition.beam_groups import beam_groups
 from roblox_piano.recognition.cadenza import release_cadenza
+from roblox_piano.recognition.geometry import Box
+from roblox_piano.recognition.grace_timing import leaning_length
 from roblox_piano.recognition.notation import (
     Accidental,
+    BarRepeat,
     Event,
+    GracePlace,
     Mark,
+    MarkKind,
     Measure,
     NavigationKind,
     PlacedHead,
     SystemNotation,
-    Tremolo,
     Volta,
 )
 from roblox_piano.recognition.pitch import StaffPitchReader, attach_accidentals
 from roblox_piano.recognition.rhythm import MeasureTimer, MeasureTiming
 
-GRACE_LENGTH = Fraction(1, 8)
 PIANO_STAVES = 2
+SAME_COLUMN = 0.5
+WORD_END_REACH = 1.5
+OPENING_SIGNS = frozenset({NavigationKind.SEGNO, NavigationKind.CODA})
 
 
 def _key_accidentals(
@@ -84,6 +91,10 @@ class MeasureReader:
         ends_repeat: bool,
         starts_repeat: bool,
     ) -> None:
+        long_rest = next((rest for rest in notation.long_rests if left < rest.x < right), None)
+        if long_rest is not None:
+            events = []
+        bar_repeats = [repeat for repeat in notation.bar_repeats if left < repeat.x < right]
         first_x = min((event.x for event in events), default=right)
         for signature in notation.time_signatures:
             if left <= signature.x < first_x:
@@ -94,33 +105,64 @@ class MeasureReader:
         remaining = self._read_key_change(notation, events, accidentals, left, first_x)
         heads = [head for event in events for head in event.heads]
         attach_accidentals(remaining, heads, notation.space)
-        if not events:
+        if not events and long_rest is None and not bar_repeats:
             self._apply_clefs(notation, left, right)
             for reader in self._pitch_readers.values():
                 reader.begin_measure()
             return
-        number = len(self.measures) + 1
-        is_free = release_cadenza(events, notation.space)
-        timer = MeasureTimer(
-            events,
-            notation.tuplets,
-            self._meter,
-            notation.space,
-            may_be_short=number == 1 or ends_repeat or starts_repeat,
-            is_free=is_free,
-        )
-        timing = timer.solve()
-        self.warnings.extend(f"Measure {number}: {text}." for text in timing.warnings)
+        timing = self._time_events(notation, events, ends_repeat or starts_repeat)
         pitches = self._read_pitches(notation, events, left, right)
         measure = Measure(timing.length, starts_repeat=starts_repeat, ends_repeat=ends_repeat)
-        measure.heads = self._place_heads(events, timing, pitches, notation.tremolos)
+        measure.heads = self._place_heads(events, timing, pitches, notation)
         measure.marks = self._place_marks(notation, events, timing, left, right)
         center = (max(left, first_x) + right) / 2
         for volta in notation.voltas:
             if volta.x0 <= center <= volta.x1:
                 measure.passes = volta.passes
         measure.navigation = self._place_navigation(notation, left, right, first_x)
+        self._copy_repeated_staves(measure, bar_repeats)
         self.measures.append(measure)
+        if long_rest is not None:
+            self._add_resting_bars(measure, long_rest.bars - 1)
+
+    def _time_events(
+        self,
+        notation: SystemNotation,
+        events: Sequence[Event],
+        is_beside_repeat: bool,
+    ) -> MeasureTiming:
+        if not events:
+            return MeasureTiming({}, {}, self._meter, ())
+        number = len(self.measures) + 1
+        timer = MeasureTimer(
+            events,
+            notation.tuplets,
+            self._meter,
+            notation.space,
+            may_be_short=number == 1 or is_beside_repeat,
+            is_free=release_cadenza(events, notation.space),
+        )
+        timing = timer.solve()
+        self.warnings.extend(f"Measure {number}: {text}." for text in timing.warnings)
+        return timing
+
+    def _copy_repeated_staves(self, measure: Measure, repeats: Sequence[BarRepeat]) -> None:
+        for repeat in repeats:
+            if repeat.distance > len(self.measures):
+                continue
+            source = self.measures[-repeat.distance]
+            measure.heads.extend(
+                placed for placed in source.heads if placed.head.staff == repeat.staff
+            )
+            measure.length = max(measure.length, source.length)
+
+    def _add_resting_bars(self, first: Measure, count: int) -> None:
+        bars = [Measure(first.length, passes=first.passes) for _ in range(count)]
+        if bars:
+            bars[-1].ends_repeat, first.ends_repeat = first.ends_repeat, False
+            bars[-1].navigation = first.navigation - OPENING_SIGNS
+            first.navigation &= OPENING_SIGNS
+        self.measures.extend(bars)
 
     def _read_key_change(
         self,
@@ -219,11 +261,11 @@ class MeasureReader:
         events: Sequence[Event],
         timing: MeasureTiming,
         pitches: dict[int, int],
-        tremolos: Sequence[Tremolo],
+        notation: SystemNotation,
     ) -> list[PlacedHead]:
         placed: list[PlacedHead] = []
         alternating: set[int] = set()
-        for tremolo in tremolos:
+        for tremolo in notation.tremolos:
             pair = (tremolo.first, tremolo.second)
             if any(id(event) not in timing.starts for event in pair) or any(
                 head.starts_tie or head.ends_tie for event in pair for head in event.heads
@@ -232,16 +274,11 @@ class MeasureReader:
             alternating.update(id(event) for event in pair)
             first_start = timing.starts[id(tremolo.first)]
             end = timing.starts[id(tremolo.second)] + timing.durations[id(tremolo.second)]
-            for index in range(int((end - first_start) / tremolo.unit)):
-                placed.extend(
-                    PlacedHead(
-                        first_start + index * tremolo.unit,
-                        tremolo.unit,
-                        pitches[id(head)],
-                        head,
-                    )
-                    for head in pair[index % 2].heads
-                )
+            sides = [
+                [(pitches[id(head)], head) for head in event.heads if not head.is_silent]
+                for event in pair
+            ]
+            placed.extend(alternating_heads(sides[0], sides[1], first_start, end, tremolo.unit))
         for event in events:
             start = timing.starts.get(id(event))
             if start is None or id(event) in alternating:
@@ -251,7 +288,7 @@ class MeasureReader:
                 for head in event.heads
                 if not head.is_grace
             )
-        placed.extend(self._place_grace_notes(events, timing, pitches))
+        placed.extend(self._place_grace_notes(events, timing, pitches, notation.space))
         return placed
 
     def _place_grace_notes(
@@ -259,6 +296,7 @@ class MeasureReader:
         events: Sequence[Event],
         timing: MeasureTiming,
         pitches: dict[int, int],
+        space: float,
     ) -> list[PlacedHead]:
         placed: list[PlacedHead] = []
         graces = [event for event in events if event.is_grace]
@@ -274,7 +312,7 @@ class MeasureReader:
                 for other in events
                 if other.staff in staves and other.x > event.x and id(other) in timing.starts
             ]
-            target = min(followers, key=lambda other: other.x, default=None)
+            target = self._decorated_event(event, followers, space)
             limit = target.x if target is not None else float("inf")
             target_time = timing.starts[id(target)] if target is not None else timing.length
             columns = sorted(
@@ -284,11 +322,52 @@ class MeasureReader:
                     if other.staff in staves and event.x <= other.x < limit
                 }
             )
-            start = target_time - GRACE_LENGTH * len(columns)
+            place = GracePlace(len(columns), min(staves))
+            if target is not None:
+                previous_x = max(
+                    (
+                        other.x
+                        for other in events
+                        if other.staff in staves and other.x < event.x and not other.is_grace
+                    ),
+                    default=float("-inf"),
+                )
+                follows_grace = any(
+                    other.staff in staves and previous_x < other.x < event.x for other in graces
+                )
+                has_slash = any(head.has_slash for head in event.heads)
+                is_leaning = len(columns) == 1 and not follows_grace and not has_slash
+                main_length = timing.durations[id(target)]
+                leaning = leaning_length(event.duration, main_length) if is_leaning else Fraction(0)
+                place = replace(place, decorated=target.heads, leaning_length=leaning)
             placed.extend(
-                PlacedHead(start, GRACE_LENGTH, pitches[id(head)], head) for head in event.heads
+                PlacedHead(target_time, Fraction(0), pitches[id(head)], head, place)
+                for head in event.heads
             )
         return placed
+
+    def _decorated_event(
+        self,
+        grace: Event,
+        followers: Sequence[Event],
+        space: float,
+    ) -> Event | None:
+        """The next note, and where voices share a stem line, the note closest in height."""
+        nearest = min(followers, key=lambda event: event.x, default=None)
+        if nearest is None or not grace.heads:
+            return nearest
+        aligned = [
+            event
+            for event in followers
+            if event.heads and abs(event.x - nearest.x) < SAME_COLUMN * space
+        ]
+        return min(
+            aligned,
+            key=lambda event: min(
+                abs(head.position - grace.heads[0].position) for head in event.heads
+            ),
+            default=nearest,
+        )
 
     def _place_marks(
         self,
@@ -304,16 +383,25 @@ class MeasureReader:
         for mark in notation.marks:
             if not opening <= mark.x < right:
                 continue
+            reach = 0.0 if mark.kind is MarkKind.PAUSE else 2 * notation.space
             offset = min(
                 (
                     timing.starts[id(event)]
                     for event in timed
-                    if event.x >= mark.x - 2 * notation.space
+                    if event.x >= mark.x - reach
                 ),
                 default=timing.length,
             )
             placed.append((offset, mark))
         return placed
+
+    def _word_position(self, notation: SystemNotation, words: Box) -> float:
+        """Words end at the barline they belong to, or else they start in their bar."""
+        ends = [barline.x for barline in notation.barlines]
+        closest = min(ends, key=lambda x: abs(x - words.x1))
+        if abs(closest - words.x1) < WORD_END_REACH * notation.space:
+            return closest - 0.01
+        return min(words.x0 + notation.space, ends[-1] - notation.space)
 
     def _place_navigation(
         self,
@@ -330,8 +418,7 @@ class MeasureReader:
         later: set[NavigationKind] = set()
         for mark in notation.navigation:
             if mark.kind not in (NavigationKind.SEGNO, NavigationKind.CODA):
-                end = min(mark.box.x1 - notation.space, notation.barlines[-1].x - notation.space)
-                if left <= end < right:
+                if left <= self._word_position(notation, mark.box) < right:
                     kinds.add(mark.kind)
             elif opening <= mark.box.center_x < closing:
                 is_at_start = mark.box.x0 < max(left, first_x) + reach

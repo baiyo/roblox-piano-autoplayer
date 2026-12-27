@@ -107,6 +107,7 @@ def _play(arguments: argparse.Namespace) -> None:
         return
 
     print(f"Length: {schedule.duration_seconds:.0f} seconds")
+    print("F7 start again, F8 close, Page Up/Down transpose")
     clock = SystemClock()
     with WindowsDesktop(allow_any_window=arguments.any_window) as desktop:
         settings = PianoSettings(

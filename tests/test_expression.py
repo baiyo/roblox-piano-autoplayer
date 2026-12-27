@@ -8,7 +8,14 @@ from fractions import Fraction
 import pytest
 
 from roblox_piano.recognition.geometry import Box
-from roblox_piano.recognition.notation import Mark, MarkKind, Measure, NoteHead, PlacedHead
+from roblox_piano.recognition.notation import (
+    Mark,
+    MarkKind,
+    Measure,
+    NoteHead,
+    Ornament,
+    PlacedHead,
+)
 from roblox_piano.recognition.performance import perform
 from roblox_piano.recognition.text_marks import TextLine, interpret_text
 from roblox_piano.score.model import DEFAULT_LOUDNESS, PedalSpan, Score, TempoChange
@@ -137,8 +144,8 @@ def test_fermata_on_both_staves_is_one_hold() -> None:
 
 def test_trill_alternates_with_the_upper_neighbour() -> None:
     head = _head()
-    head.has_trill = True
-    head.trill_semitones = 1
+    head.ornament = Ornament.TRILL
+    head.semitones_above = 1
     notes = _perform(([_placed(0, 64, 1.0, head)], [])).notes
     assert len(notes) > 4
     assert [note.midi_pitch for note in notes[:4]] == [64, 65, 64, 65]
