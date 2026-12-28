@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["mypy", "pytest"]
+dev = ["mypy"]
 
 [project.scripts]
 roblox-piano = "roblox_piano.cli:main"
@@ -29,9 +29,6 @@ where = ["src"]
 "roblox_piano.playback" = ["data/*.json"]
 "roblox_piano.recognition" = ["data/*.json"]
 "roblox_piano.gui" = ["data/*.json"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
 
 [tool.mypy]
 strict = true
